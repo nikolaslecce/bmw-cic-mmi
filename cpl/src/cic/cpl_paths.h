@@ -272,6 +272,12 @@
  * buffer (not measured). What iOS does with a non-zero value is not known. */
 #define CPL_MEDIA_LATENCY_US 0
 
+/* Test switch: with keeppic.on, another audio source picked in the CIC (RADIO, ...) while CarPlay plays no longer ends
+ * CarPlay's display: the player goes on with its picture hidden while the CIC shows its own screens and shown again on
+ * the CarPlay page, over the other source's sound; the phone's media is paused. MEDIA on the CarPlay page asks for
+ * 0x80 again (CarPlay's sound back) and resumes the media. Read at each display start. */
+#define CPL_KEEPPIC_ON CPL_DIR "/keeppic.on"
+
 /* Native 1280x480 route, the only CarPlay video route: the phone is offered
  * 1280x480 (one 1280x480 view area, CPL_WIDE_MM_W x CPL_WIDE_MM_H), and the DSP writes YCbCr 4:2:2 into surfaces of our own on
  * hardware layer L1 (gf 6), which converts to RGB itself. A Connect is refused
