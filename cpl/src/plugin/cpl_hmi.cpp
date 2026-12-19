@@ -625,6 +625,7 @@ static void visible_event(int vis) {
 #include "tui_key_scan.h"
 #include "nav_key_scan.h"
 #include "cpl_buttons.h"
+#include "call_list.h"
 #include "hsct_resolve.h"
 /* HmiMain build profile (iba_profiles.h). 0 until iba_profile_select() found one;
  * until then iba_a() returns the E9x address unchanged. */
@@ -3362,6 +3363,7 @@ static void buttons_load() {
             n = put_str(b, n, "="); n = put_str(b, n, cpl_action_name(g_btn_cfg.action[i]));
         }
         if (n + 32 < sizeof b) { n = put_str(b, n, " nav_outside="); n = put_str(b, n, cpl_action_name(g_btn_cfg.nav_outside)); }
+        if (n + 16 < sizeof b) n = put_str(b, n, g_btn_cfg.call_list ? " call_list=on" : " call_list=off");
         b[n] = 0; clog(b);
     }
     if (g_btn_cfg.action[CPL_BTN_MENU] != CPL_ACT_STOCK && !cpl_button_has_cic_home(&g_btn_cfg)) {
@@ -3423,6 +3425,25 @@ static void clog_btn_action(const char* src, const char* act_name, const char* e
     b[n] = 0; clog(b);
 }
 
+/* ---- list mode (call_list.h): after the steering-wheel telephone button has opened CarPlay's Phone list, the wheel's
+ * skip moves through it and the telephone button dials. Started by btn_press_act (buttons.txt call_list=off: never), used
+ * by key_hook / key_send and btn_press_act, ended there and by any other key (tui_key_hook, page_key). HMI thread. */
+static struct CplCallList g_cl;                            /* .bss: off */
+static int call_list_why_not() {
+    if ((g_cp_call_state ? g_cp_call_state() : CPL_CALL_IDLE) != CPL_CALL_IDLE) return CPL_CL_CALL;
+    if (!g_live_disp || g_cam) return CPL_CL_SCREEN;
+    return CPL_CL_NONE;
+}
+static void call_list_note() {
+    int why = cpl_call_list_take_ended(&g_cl);
+    if (!why) return;
+    char b[48]; unsigned n = put_str(b, 0, "call list: ended ("); n = put_str(b, n, cpl_call_list_why(why));
+    n = put_str(b, n, ")"); b[n] = 0; clog(b);
+}
+static void call_list_key_stop() {
+    cpl_call_list_stop(&g_cl, CPL_CL_KEY);
+    call_list_note();
+}
 static int dir_ready(int pair, int source);                /* below, beside the steering-wheel buttons */
 static void key_send(int which, int v);
 static int key_hook(int which, void* self, void* msg) {
@@ -3430,7 +3451,11 @@ static int key_hook(int which, void* self, void* msg) {
     int pair = which == 0 ? CPL_BTN_MFL_SKIP : CPL_BTN_PANEL_SKIP;
     int on = cpl_button_pair_on(btn_cfg(), pair);
     QuietInst* in = on && *((const unsigned char*)msg + 8) == 12 ? key_quiet_inst(q, self) : 0;
-    int ours = key_quiet_take(q, in, dir_ready(pair, cp_is_source()));
+    /* list mode takes the wheel's skip from BMW also while CarPlay is not the audio source (Radio with CarPlay) */
+    int ready = dir_ready(pair, cp_is_source()) ||
+                (which == 0 && cpl_call_list_wants(&g_cl, mono_ms(), call_list_why_not()));
+    if (which == 0) call_list_note();
+    int ours = key_quiet_take(q, in, ready);
     int rc = ours ? key_quiet_decode(q, self, msg) : key_next(which, self, msg);
     if (!on || (ours && !rc)) return rc;
     int v = -1;
@@ -4155,6 +4180,7 @@ static void mfl_btn_release_held(MflBtnState* st, const char* tag, const char* w
     }
 }
 static void btn_press_act(MflBtnState* st, int act, const char* tag) {
+    if (st != &g_tel) call_list_key_stop();                /* another button: list mode ends */
     st->swallowed = 1;
     if (act == CPL_ACT_KNOB_RIGHT || act == CPL_ACT_KNOB_LEFT) {          /* one step a press */
         int rc = g_cp_input(CICPLAY_IN_KNOB, act == CPL_ACT_KNOB_RIGHT ? 1 : -1, 0);
@@ -4167,6 +4193,15 @@ static void btn_press_act(MflBtnState* st, int act, const char* tag) {
         return;
     }
     if (act == CPL_ACT_CALL || act == CPL_ACT_CALL_ONLY) {
+        /* list mode: the highlighted entry of the Phone list is called (Select; its up on the release) */
+        if (st == &g_tel && act == CPL_ACT_CALL &&
+            cpl_call_list_call(&g_cl, mono_ms(), call_list_why_not()) == CPL_ACT_SELECT) {
+            int rc = g_cp_input(CICPLAY_IN_BUTTON, AP_BUTTON_SELECT, 1);
+            if (rc == 0) st->held_btn_p1 = AP_BUTTON_SELECT + 1;
+            clog_val("call list: select, rc", rc);
+            return;
+        }
+        call_list_note();
         int cs = tel_call_state();
         if (cs == CPL_CALL_ACTIVE) {
             int rc = g_cp_input(CICPLAY_IN_BUTTON, AP_BUTTON_CALL_END, 1);
@@ -4178,6 +4213,10 @@ static void btn_press_act(MflBtnState* st, int act, const char* tag) {
         } else if (act == CPL_ACT_CALL) {
             int rc = g_cp_input(CICPLAY_IN_REQUEST_UI, CPL_UI_PHONE, 0);
             clog_btn_action(tag, "phone", "", rc);
+            if (rc == 0 && st == &g_tel && btn_cfg()->call_list) {
+                cpl_call_list_start(&g_cl, mono_ms());
+                clog("call list: on (skip scrolls, call dials)");
+            }
         }
         return;
     }
@@ -4369,6 +4408,16 @@ static void roller_send(int push, int act) {
 static void key_send(int which, int v) {
     MflBtnState* st = &g_key_btn[which];
     const char* tag = which ? "skip panel" : "skip mfl";
+    if (which == 0 && v >= 0 && v <= 2) {                  /* list mode first: one knob step a press */
+        int la = cpl_call_list_skip(&g_cl, v, mono_ms(), call_list_why_not());
+        if (la > 0) {
+            int rc = g_cp_input ? g_cp_input(CICPLAY_IN_KNOB, la == CPL_ACT_KNOB_RIGHT ? 1 : -1, 0) : -1;
+            clog_val(la == CPL_ACT_KNOB_RIGHT ? "call list: step down, rc" : "call list: step up, rc", rc);
+            return;
+        }
+        if (la < 0) return;
+        call_list_note();
+    }
     if (v == 0) {
         if (g_key_held) key_forward(0);
         if (st->swallowed) mfl_btn_up(st, tag);
@@ -4383,6 +4432,7 @@ static void key_send(int which, int v) {
 /* Knob, its push, BACK and the tilts, which HmiMain gives CarPlay's page while it is shown: 1 = done here, 0 = the
  * default (cp_forward_key). stock: nothing is sent, the car has no use for them on this page. */
 static int page_key(unsigned key, int steps, int down) {
+    if (key == 13 || key == 14 || down) call_list_key_stop();
     if (key == 13 || key == 14) {
         int act = cpl_button_dir_action(btn_cfg(), CPL_BTN_KNOB, key == 14);
         if (act == CPL_ACT_KNOB_RIGHT || act == CPL_ACT_KNOB_LEFT) {
@@ -4616,6 +4666,7 @@ static void nav_outside_open() {
     clog("nav_outside: CarPlay page asked for (EVENT_OPEN_CP)");
 }
 static int tui_key_hook(void* self, unsigned key, int pressed, int is_long, int* steps) {
+    if (pressed) call_list_key_stop();
     unsigned k = key & 0xffffu;
     int btn = cpl_button_from_tui_key(k);
     if (btn < 0) return ((TuiKeyFn)g_tk.orig)(self, key, pressed, is_long, steps);
