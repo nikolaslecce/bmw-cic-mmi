@@ -27,6 +27,11 @@ struct CplCallList {
     long last_ms;          /* its start, or its last skip press */
 };
 
+/* Whether the telephone button's opening of the Phone app starts list mode: call_list on, the telephone button set to
+ * call, and the wheel's skip hooked at all (mfl_skip=stock could not scroll: the button then stays as it was). */
+static int cpl_call_list_may_start(const struct CplButtonConfig* cfg) {
+    return cfg->call_list && cfg->action[CPL_BTN_MFL_TEL] == CPL_ACT_CALL && cpl_button_pair_on(cfg, CPL_BTN_MFL_SKIP);
+}
 static void cpl_call_list_start(struct CplCallList* cl, long now) {
     cl->on = 1;
     cl->ended = CPL_CL_NONE;
