@@ -5404,6 +5404,12 @@ static void ao_trigger() {
 static void ao_take(int* pending) {
     if (!*pending) return;
     if (g_cp_polling || g_ao_running || g_ao_need_unplug) *pending = 0;   /* our own session's re-enumeration */
+    /* The Car data page keeps the worker running while it is open, and ao_trigger does not start while the worker runs:
+       the phone waits for the page to close instead of being dropped. */
+    else if (g_car_open && auto_busy_control()) {
+        static int said = 0;
+        if (!said) { said = 1; clog("auto-open: iPhone waits until the Car data page closes"); }
+    }
     else if ((unsigned long)(mono_ms() - g_ao_last_end) >= (unsigned long)CPL_AUTO_COOLDOWN_MS || !g_ao_last_end) {
         *pending = 0;
         if (g_cp_present()) ao_trigger();
