@@ -73,6 +73,17 @@
 #define CPL_MSG_DARK_UNKNOWN "not known"
 #define CPL_MSG_DARK_NEXT "From the next Connect"
 
+/* ---- "Car data" page: its button, and the words of its lines (car_data.h makes the lines: "Engine 92 °C · Oil 104 °C") ---- */
+#define CPL_MSG_BTN_CAR "Car data"
+#define CPL_MSG_CAR_ENGINE "Engine"
+#define CPL_MSG_CAR_OIL "Oil"
+#define CPL_MSG_CAR_OUTSIDE "Outside"
+#define CPL_MSG_CAR_FUEL "Fuel"
+#define CPL_MSG_CAR_RANGE "Range"
+#define CPL_MSG_CAR_AVERAGE "Average"
+#define CPL_MSG_CAR_GEAR "Gear"
+#define CPL_MSG_CAR_MILEAGE "Mileage"
+
 /* ---- Talking to the CIC ---- */
 #define CPL_MSG_CIC_NOT_RESPONDING_RETRY "Not responding, try again"
 #define CPL_MSG_CIC_NOT_RESPONDING "Not responding"

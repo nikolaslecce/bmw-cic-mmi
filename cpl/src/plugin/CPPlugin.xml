@@ -17,6 +17,9 @@
       <raAction id="397" />
       <raAction id="398" />
       <hmiAction id="399" target="32" />
+      <raAction id="400" />
+      <hmiAction id="401" target="39" />
+      <raAction id="404" />
       <raAction id="304" />
       <hmiAction id="403" target="410" />
       <raAction id="411" />
@@ -36,6 +39,13 @@
       <raDataModel id="452" />
       <raDataModel id="453" />
       <raDataModel id="454" />
+      <raDataModel id="455" />
+      <raDataModel id="456" />
+      <raDataModel id="457" />
+      <raDataModel id="458" />
+      <raDataModel id="459" />
+      <raDataModel id="460" />
+      <raDataModel id="461" />
       <raDataRequestModel id="430" modelType="vehicle.location" />
       <raDataRequestModel id="431" modelType="mmi.language" />
     </models>
@@ -49,6 +59,7 @@
           <label id="23" text="" model="382" />
           <label id="27" text="" model="386" />
           <button id="25" action="392" text="Settings" model="446" />
+          <button id="38" action="400" text="Car data" model="455" />
         </components>
       </hmiState>
       <terminalUI id="410" action="411" text="Apple CarPlay">
@@ -71,12 +82,71 @@
           <label id="37" text="" model="454" />
         </components>
       </hmiState>
+      <hmiState id="39" text="Car data">
+        <components>
+          <button id="40" action="404" text="--" model="456" />
+          <button id="41" action="404" text="--" model="457" />
+          <button id="42" action="404" text="--" model="458" />
+          <button id="43" action="404" text="--" model="459" />
+          <button id="44" action="404" text="--" model="460" />
+          <button id="45" action="404" text="--" model="461" />
+        </components>
+      </hmiState>
     </hmiStates>
     <events>
       <actionEvent id="402" action="403" />
       <actionEvent id="406" action="303" />
       <actionEvent id="407" action="393" />
       <actionEvent id="408" action="399" />
+      <actionEvent id="409" action="401" />
+    </events>
+  </pluginApp>
+  <!-- BMW's Vehicle Info menu (entry list 23004): the car's readings and BMW Online's provisioning, away from CarPlay.
+       IDs 470..515; the handlers are CPPlugin.cpp's (ACTION_VI_*, ACTION_ONL_*). -->
+  <pluginApp applicationType="VehicleInformation" applicationWeight="0" text="Car data">
+    <actions>
+      <raAction id="470" />
+      <raAction id="471" />
+      <hmiAction id="472" target="510" />
+      <raAction id="474" />
+      <raAction id="475" />
+    </actions>
+    <models>
+      <raDataModel id="476" />
+      <raDataModel id="477" />
+      <raDataModel id="478" />
+      <raDataModel id="479" />
+      <raDataModel id="480" />
+      <raDataModel id="481" />
+      <raDataModel id="483" />
+      <raDataModel id="484" />
+      <raDataModel id="485" />
+      <raDataModel id="486" />
+    </models>
+    <hmiStates>
+      <hmiState id="500" text="Car data">
+        <components>
+          <button id="501" action="470" text="--" model="476" />
+          <button id="502" action="470" text="--" model="477" />
+          <button id="503" action="470" text="--" model="478" />
+          <button id="504" action="470" text="--" model="479" />
+          <button id="505" action="470" text="--" model="480" />
+          <button id="506" action="470" text="--" model="481" />
+          <button id="507" action="471" text="Online services" />
+        </components>
+      </hmiState>
+      <hmiState id="510" text="Online services">
+        <components>
+          <button id="511" action="474" text="--" model="483" />
+          <button id="512" action="474" text="--" model="484" />
+          <button id="513" action="474" text="--" model="485" />
+          <button id="514" action="474" text="--" model="486" />
+          <button id="515" action="475" text="Update services" />
+        </components>
+      </hmiState>
+    </hmiStates>
+    <events>
+      <actionEvent id="473" action="472" />
     </events>
   </pluginApp>
 </pluginApps>

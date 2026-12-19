@@ -279,6 +279,15 @@
  * "Radio with CarPlay" button writes or removes it (and it takes effect at once). */
 #define CPL_KEEPPIC_ON CPL_DIR "/keeppic.on"
 
+/* Test switch: with carsurvey.on, the Car data page also reads HmiMain's other car signals while it is open and logs
+ * which ones the car sends, with their raw bytes (plugin.log "car survey:"). Read at each page open. */
+#define CPL_CARSURVEY_ON CPL_DIR "/carsurvey.on"
+/* Online services (Vehicle Info entry): onlinelog.on logs the provisioning and data link for 10 minutes after each
+ * library load (CPPlugin loads the library at boot for it, even with autostart.off); provauto.on also sends "Update
+ * services" once, 60 s after the online services proxy is connected. */
+#define CPL_ONLINELOG_ON CPL_DIR "/onlinelog.on"
+#define CPL_PROVAUTO_ON CPL_DIR "/provauto.on"
+
 /* Native 1280x480 route, the only CarPlay video route: the phone is offered
  * 1280x480 (one 1280x480 view area, CPL_WIDE_MM_W x CPL_WIDE_MM_H), and the DSP writes YCbCr 4:2:2 into surfaces of our own on
  * hardware layer L1 (gf 6), which converts to RGB itself. A Connect is refused

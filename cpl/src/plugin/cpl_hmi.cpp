@@ -141,6 +141,10 @@ enum {
     MODEL_SET_KEEPPIC = 444, MODEL_SET_NAV = 445,   /* the settings buttons' labels */
     MODEL_SETTINGS = 446,   /* the main page's Settings button's label */
     MODEL_DARK_LINE = 454,  /* the Dark mode page's line under its choices */
+    MODEL_CAR = 455,        /* the main page's Car data button's label */
+    MODEL_CAR_FIRST = 456,  /* the Car data page's lines, 456..461 */
+    MODEL_VI_CAR_FIRST = 476, /* the Vehicle Info entry's Car data page (state 500): its lines, 476..481 */
+    MODEL_ONL_FIRST = 483,  /* the Online services page's lines (state 510), 483..486 */
     EVENT_OPEN_CP = 402, EVENT_MAIN = 406
 };
 #endif /* !CPL_HMI_HOST_TEST */
@@ -619,6 +623,7 @@ static void visible_event(int vis) {
 #include "ptt_stock.h"
 #include "mfl_roller.h"
 #include "dark_mode.h"
+#include "car_data.h"
 #include "tui_key_scan.h"
 #include "nav_key_scan.h"
 #include "cpl_buttons.h"
@@ -654,6 +659,10 @@ static const IbaProfile* iba_profile_select() {
 static int auto_busy_control();
 static void auto_tick(void*);
 static void dark_tick(long);
+static void cardata_tick(long);
+static volatile int g_car_open = 0;                        /* the Car data page is open: the worker keeps ticking */
+static void online_tick(long);
+static volatile int g_onl_watching = 0;                    /* online services watched: the worker keeps ticking */
 static int auto_is_shutdown();
 static void auto_fail_control(const char*);
 static const char* volatile g_iba_msg = "";
@@ -2427,6 +2436,8 @@ static void auto_tick(void* app) {
         prompt_tick(app, now);
         bg_tick(app, b, now);
         dark_tick(now);
+        cardata_tick(now);
+        online_tick(now);
     }
     {   /* player ended: tell the poll thread */
         static int s_prev = AUTO_IDLE;
@@ -2478,9 +2489,9 @@ static int ao_waits();
 static void* auto_worker(void*) {
     struct timespec pause = {0, 250000000}; long waiting = 0; int queue_failed = 0, told_late = 0, prep_wait = 0;
     for (;;) {
-        pthread_mutex_lock(g_auto_mtx); int shutdown = g_auto_shutdown, need = g_auto_need_tick || g_auto_command || g_hmi_jobs; pthread_mutex_unlock(g_auto_mtx);
-        int finish = shutdown;
-        if (!shutdown && !need && !auto_pending()) finish = 1;
+        pthread_mutex_lock(g_auto_mtx); int shutdown = g_auto_shutdown, need = g_auto_need_tick || g_auto_command || g_hmi_jobs || g_car_open || g_onl_watching; pthread_mutex_unlock(g_auto_mtx);
+        int finish = shutdown, idle = !shutdown && !need && !auto_pending();
+        if (idle) finish = 1;
         if (!finish && auto_pending()) {
             pthread_mutex_lock(g_auto_mtx);
             int idle = !g_auto_command && g_auto_phase_seen == AUTO_IDLE && !g_auto_abort;
@@ -2507,7 +2518,8 @@ static void* auto_worker(void*) {
         }
         if (finish) {
             pthread_mutex_lock(g_auto_mtx);
-            if (!g_auto_shutdown && (g_auto_command || g_hmi_jobs)) { g_auto_abort = 0; g_auto_need_tick = 1; waiting = 0; queue_failed = 0; }
+            /* the Car data page opened since need was read (its auto_request(0) saw this worker still running) */
+            if (!g_auto_shutdown && (g_auto_command || g_hmi_jobs || (idle && (g_car_open || g_onl_watching)))) { g_auto_abort = 0; g_auto_need_tick = 1; waiting = 0; queue_failed = 0; }
             else { g_auto_worker = 0; g_hmi_jobs = 0; pthread_mutex_unlock(g_auto_mtx); return 0; }
             pthread_mutex_unlock(g_auto_mtx);
         } else {
@@ -3312,6 +3324,7 @@ static void key_forward(int v) {
 /* ---------------- configurable button mappings (CPLSET/buttons.txt) ---------------- */
 static CplButtonConfig g_btn_cfg;
 static int g_btn_cfg_init = 0;
+static int g_btn_loaded = 0;   /* buttons.txt read since the plugin started (buttons_load) */
 static const CplButtonConfig* btn_cfg() {
     if (!g_btn_cfg_init) { cpl_buttons_defaults(&g_btn_cfg); g_btn_cfg_init = 1; }
     return &g_btn_cfg;
@@ -3326,6 +3339,7 @@ static void btn_cfg_on_err(void*, unsigned line_no, int err, const char* key, co
 static void buttons_load() {
     cpl_buttons_defaults(&g_btn_cfg);
     g_btn_cfg_init = 1;
+    g_btn_loaded = 1;
     int fd = open(CPL_BUTTONS_TXT, 0 /* O_RDONLY */, 0);
     if (fd < 0) {
         if (g_logs) clog("buttons: defaults (no " CPL_BUTTONS_TXT ")");
@@ -3558,6 +3572,31 @@ static const DarkCode kDarkCode1123B[] = {
     {0x08d1a490UL, 0xa6, 0xe98ef3e2u},    /*          send */
     {0x0820cac0UL, 0x14, 0xed2848d2u},    /*          end */
 };
+/* B1107-501-1121A (E60 LCI): the same code, byte for byte (same fingerprints), 0x24 lower; the last one, below where
+ * the two builds differ, at the same place. The signals' vtables (entries 5, 8, 15) and the proxy's members (+3564, +12812)
+ * checked in this build's HmiMain too. */
+static const DarkCode kDarkCode1121A[] = {
+    {0x08cc643cUL, 0x3a, 0x983eb645u},
+    {0x08cc7928UL, 0x78, 0x163c6e6cu},
+    {0x08cc79c0UL, 0xc2, 0xa56a334bu},
+    {0x08d19e80UL, 0x12, 0xbfdf614bu},
+    {0x08d1a204UL, 0x128, 0xed471da6u},
+    {0x08cced78UL, 0x84, 0x00dfd11du},
+    {0x08d19d1cUL, 0x16, 0x6c3f4727u},
+    {0x08d190b4UL, 0x56, 0x7cdc3760u},
+    {0x08d1e8e0UL, 0x2a, 0x8bc69e75u},
+    {0x08d1a384UL, 0xc2, 0xa4112d55u},
+    {0x08d1a46cUL, 0xa6, 0xe98ef3e2u},
+    {0x0820cac0UL, 0x14, 0xed2848d2u},
+};
+enum { DARK_CODE_N = sizeof kDarkCode1123B / sizeof kDarkCode1123B[0] };
+typedef char dark_code_same_size[sizeof kDarkCode1121A == sizeof kDarkCode1123B ? 1 : -1];
+struct DarkBuild { const char* profile; const DarkCode* code; };
+static const DarkBuild kDarkBuilds[] = {
+    {"B1107-501-1123B (F10 1107)", kDarkCode1123B},
+    {"B1107-501-1121A (E60 LCI)", kDarkCode1121A},
+};
+static const DarkCode* g_dc = kDarkCode1123B;              /* this HmiMain's (dark_install) */
 enum { DARK_BEAM = 3564, DARK_DAY = 12812, DARK_DAY_FN = 0xc31, DARK_READ_MS = 1000, DARK_ASK_MS = 3000, DARK_ASK_RARE_MS = 30000,
        DARK_ANSWER_MS = 1500, DARK_DAY_WAIT_MS = 6000 };
 typedef int (*DarkIn)(void*, void*);
@@ -3600,7 +3639,7 @@ static void dark_decide() {
 }
 static void dark_take(int k, char* sig) {
     DarkSignal& s = g_dark_s[k];
-    int raw = ((int (*)(void*))kDarkCode1123B[3].at)(sig) ? *(int*)(sig + s.value_at) : -1;
+    int raw = ((int (*)(void*))g_dc[3].at)(sig) ? *(int*)(sig + s.value_at) : -1;
     if (raw == s.raw) return;
     s.raw = raw; clog_val(s.name, raw);
     if ((k ? dark_by_day(raw) : dark_by_beam(raw)) < 0) return;    /* says nothing: the last one stays */
@@ -3622,11 +3661,11 @@ static int dark_in(int k, void* self, void* msg) {
 static int dark_in_beam(void* self, void* msg) { return dark_in(0, self, msg); }
 static int dark_in_day(void* self, void* msg) { return dark_in(1, self, msg); }
 static void dark_ask(int k, char* sig) {
-    if (!k) { ((int (*)(void*, unsigned))kDarkCode1123B[1].at)(sig, 0); return; }
+    if (!k) { ((int (*)(void*, unsigned))g_dc[1].at)(sig, 0); return; }
     unsigned long m[16] = {0};                             /* as CDippedBeam's, without its parameter: C31 has none */
-    ((void (*)(void*, int))kDarkCode1123B[8].at)(m, -1);
-    if (((int (*)(void*, void*, int))kDarkCode1123B[9].at)(sig, m, 1)) ((int (*)(void*, void*))kDarkCode1123B[10].at)(sig, m);
-    ((void (*)(void*))kDarkCode1123B[11].at)(m);
+    ((void (*)(void*, int))g_dc[8].at)(m, -1);
+    if (((int (*)(void*, void*, int))g_dc[9].at)(sig, m, 1)) ((int (*)(void*, void*))g_dc[10].at)(sig, m);
+    ((void (*)(void*))g_dc[11].at)(m);
 }
 /* 1 if the signal is there and is looked after. */
 static int dark_signal(int k, char* p, long now) {
@@ -3634,11 +3673,11 @@ static int dark_signal(int k, char* p, long now) {
     char* sig = p + s.at;
     if (*(unsigned long*)sig != s.vptr) { s.told = 0; return 0; }
     if (k && !*(char**)(sig + 20)) {
-        ((void (*)(void*, void*, unsigned))kDarkCode1123B[6].at)(sig, p, DARK_DAY_FN);
+        ((void (*)(void*, void*, unsigned))g_dc[6].at)(sig, p, DARK_DAY_FN);
         clog_val("dark mode: day / night added to HmiMain's vehicle proxy", *(char**)(sig + 20) == p);
     }
     if (*(char**)(sig + 20) != p) { s.told = 0; return 0; }
-    if (s.told != sig) { s.told = sig; s.pushed = 0; ((int (*)(void*))kDarkCode1123B[4].at)(sig); }
+    if (s.told != sig) { s.told = sig; s.pushed = 0; ((int (*)(void*))g_dc[4].at)(sig); }
     dark_take(k, sig);
     if (!s.ask || now - s.ask >= (s.pushed || s.refused ? DARK_ASK_RARE_MS : DARK_ASK_MS)) {
         s.ask = now ? now : 1;
@@ -3649,7 +3688,7 @@ static int dark_signal(int k, char* p, long now) {
 static void dark_tick(long now) {
     if (!g_dark_ok || (g_dark_read && now - g_dark_read < DARK_READ_MS)) return;
     g_dark_read = now ? now : 1;
-    char* p = (char*)((void* (*)(int))kDarkCode1123B[0].at)(0);
+    char* p = (char*)((void* (*)(int))g_dc[0].at)(0);
     int why = !p || *(unsigned long*)p != g_dark_vptr ? 1 : *(int*)(p + 88) != 2 || !*(void**)(p + 52) ? 2 : 0;
     if (why) { g_dark_s[0].told = g_dark_s[1].told = 0; g_dark_since = 0; dark_log(why); return; }
     dark_log(dark_signal(0, p, now) ? 0 : 3);
@@ -3673,17 +3712,21 @@ static void dark_install(void* self) {
     if (!g_dark_told) { clog("dark mode: never"); return; }
     clog_val("dark mode: chosen (1 with the lights, 2 at night, 3 always)", g_dark_mode);
     dark_decide();                                         /* always: at once, without the car */
-    if (!self || !g_iba_profile || !str_eq(g_iba_profile->name, "B1107-501-1123B (F10 1107)")) { clog("dark mode: the car's signals not read in this HmiMain"); return; }
+    const DarkBuild* db = 0;
+    for (unsigned i = 0; self && g_iba_profile && i < IBA_N(kDarkBuilds); ++i)
+        if (str_eq(kDarkBuilds[i].profile, g_iba_profile->name)) db = &kDarkBuilds[i];
+    if (!db) { clog("dark mode: the car's signals not read in this HmiMain"); return; }
+    g_dc = db->code;
     unsigned long* vt = (unsigned long*)dlsym(self, "_ZTV11CPxyVehicle");
     unsigned long* st[2] = {(unsigned long*)dlsym(self, "_ZTVN11CPxyVehicle11CDippedBeamE"),
                             (unsigned long*)dlsym(self, "_ZTVN11CPxyVehicle20CDayNight_ChangeOverE")};
-    static const int in[2] = {2, 5};                       /* kDarkCode1123B: where each one's value comes in */
+    static const int in[2] = {2, 5};                       /* g_dc: where each one's value comes in */
     static const DarkIn hook[2] = {&dark_in_beam, &dark_in_day};
     int ok = vt && st[0] && st[1];
     for (int k = 0; ok && k < 2; ++k)
-        ok = (g_dark_s[k].slot || st[k][8] == kDarkCode1123B[in[k]].at) && st[k][15] == kDarkCode1123B[4].at && st[k][5] == kDarkCode1123B[7].at;
-    for (unsigned i = 0; ok && i < IBA_N(kDarkCode1123B); ++i)
-        ok = dark_fnv((const unsigned char*)kDarkCode1123B[i].at, kDarkCode1123B[i].bytes) == kDarkCode1123B[i].fnv;
+        ok = (g_dark_s[k].slot || st[k][8] == g_dc[in[k]].at) && st[k][15] == g_dc[4].at && st[k][5] == g_dc[7].at;
+    for (unsigned i = 0; ok && i < (unsigned)DARK_CODE_N; ++i)
+        ok = dark_fnv((const unsigned char*)g_dc[i].at, g_dc[i].bytes) == g_dc[i].fnv;
     if (ok) {
         g_dark_vptr = (unsigned long)(vt + 2);
         for (int k = 0; k < 2; ++k) {
@@ -3711,6 +3754,573 @@ static void hmi_on_dark(void*, int mode) {
     g_dark_mode = mode;
     if (changed && g_dark_told) dark_decide();
     dark_line();
+}
+
+/* ---- the "Car data" page (CPPlugin.xml state 39) ---- */
+/* car_data.h decodes and makes the lines; car_sigs_1121a.h says where each reading is in HmiMain 1121A, as BMW's own Car
+ * Data Service code reads it. While the page is open, once a second on the HMI thread (auto_tick): each proxy's instance,
+ * connected as dark mode checks the vehicle one; each signal asked to report its changes (once per object) and asked for
+ * its value every 3 s until one is there, then every 30 s; then each reading from its first source with a value. Only
+ * HmiMain's own Get and notify requests, through its own code (kDarkCode1121A, fingerprinted). Where HmiMain did not add
+ * a signal's function to its proxy (it does on some codings), it is added by HmiMain's own call, as dark mode does for C31.
+ * Nothing is hooked and nothing is written to the car; a CarPlay session is not needed. 1121A only. */
+#include "car_sigs_1121a.h"
+enum { CAR_READ_MS = 1000, CAR_ASK_MS = 3000, CAR_ASK_RARE_MS = 30000, CAR_QUIET_MS = 10000, CAR_LINE_CAP = 96 };
+static const char kCarProfile[] = "B1107-501-1121A (E60 LCI)";
+static const char* const kCarName[CAR_ALL] = {
+    "engine temperature (0.1 C)", "oil temperature (0.1 C)", "outside temperature (0.1 C)", "fuel (0.1 L)", "range (km)",
+    "average consumption (0.1 of its unit)", "average speed (0.1 of its unit)", "engine speed (rpm)", "speed (0.1 km/h)",
+    "gear (1.. D1.., 100 P, 101 R, 102 N)", "mileage (km)", "temperature unit (0 C, 1 F)", "distance unit (0 km, 1 mi)",
+    "fuel unit (0 L, 1 US gal, 2 UK gal)", "average consumption unit (0 L/100 km, 1 mpg US, 2 mpg UK, 3 km/L)",
+    "average speed unit (0 km/h, 1 mph)"};
+static const char* const kCarProxyName[CAR_PX_N] = {"vehicle", "climate", "cluster", "units"};
+/* why: what the last tick found (CAR_WHY_*), logged for a signal still without a value 10 s after the page opened */
+enum { CAR_WHY_VALUE, CAR_WHY_PROXY, CAR_WHY_VTABLE, CAR_WHY_NOT_ATTACHED, CAR_WHY_ELSEWHERE, CAR_WHY_NO_ANSWER };
+struct CarSigState { unsigned long vptr; char* told; long ask; int added; unsigned short asks; unsigned char why; };
+static CarSigState g_car_sig[CAR_SIG_N];
+static unsigned long g_car_px_vptr[CAR_PX_N];
+static unsigned char g_car_px_down[CAR_PX_N];             /* "not connected" logged, until it is again */
+static int g_car_ok = 0, g_car_installed = 0;
+static CarValues g_car_v;
+static unsigned char g_car_logged[CAR_ALL];               /* the first value logged (once per library load) */
+static unsigned char g_car_quiet[CAR_ALL];                /* "no value" logged (once per page open) */
+static int g_car_sig_told = 0;                            /* why each signal has none: logged (once per page open) */
+static long g_car_read = 0, g_car_opened = 0;
+static char g_car_line[CAR_LINES][CAR_LINE_CAP];          /* what the page shows */
+static int g_car_model = MODEL_CAR_FIRST;                  /* the open page's line models: the CarPlay page's or Vehicle Info's */
+static const DarkCode* const g_car_dc = kDarkCode1121A;
+
+static unsigned long car_raw(const char* sig, const CarField& f) {
+    const unsigned char* p = (const unsigned char*)sig + f.off;
+    unsigned long r = 0;
+    for (int i = f.size - 1; i >= 0; --i) r = r << 8 | p[i];
+    return r;
+}
+static void car_log(const char* a, const char* b, const char* c) {
+    if (!g_logs) return;
+    char t[160]; unsigned n = put_str(t, 0, a); n = put_str(t, n, b); n = put_str(t, n, c); t[n] = 0; clog(t);
+}
+/* The lines in the page's language; only the ones that changed are sent. */
+static void cardata_lines() {
+    static const char* const en[8] = {CPL_MSG_CAR_ENGINE, CPL_MSG_CAR_OIL, CPL_MSG_CAR_OUTSIDE, CPL_MSG_CAR_FUEL,
+                                      CPL_MSG_CAR_RANGE, CPL_MSG_CAR_AVERAGE, CPL_MSG_CAR_GEAR, CPL_MSG_CAR_MILEAGE};
+    char w[8][32];
+    for (int i = 0; i < 8; ++i) w[i][tr_append(w[i], 0, sizeof w[i], en[i])] = 0;
+    CarWords cw = {w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], g_lang == CPL_LANG_EN ? '.' : ','};
+    for (int i = 0; i < CAR_LINES; ++i) {
+        char t[CAR_LINE_CAP];
+        car_line(t, sizeof t, i, &g_car_v, &cw);
+        if (str_eq(t, g_car_line[i])) continue;
+        copy_str(g_car_line[i], t, sizeof g_car_line[i]);
+        ui(g_app, g_car_model + i, t);
+    }
+}
+static void car_ask(char* sig) {
+    unsigned long m[16] = {0};                             /* a Get, as dark mode asks for C31 */
+    ((void (*)(void*, int))g_car_dc[8].at)(m, -1);
+    if (((int (*)(void*, void*, int))g_car_dc[9].at)(sig, m, 1)) ((int (*)(void*, void*))g_car_dc[10].at)(sig, m);
+    ((void (*)(void*))g_car_dc[11].at)(m);
+}
+/* ---- the survey (carsurvey.on): which of HmiMain's other car signals the car sends (car_survey_1121a.h) ----
+ * While the page is open, with the page's own signals: each survey signal attached (HmiMain's own function ID, where
+ * HmiMain did not attach it; at most 4 a tick), asked to report its changes and for its value (at most 8 a tick in
+ * turn; unanswered every 10 s, answered every 60 s), and its bytes from +112 logged: the first value, then each change
+ * at most every 3 s and 40 times per page open (16 lines a tick, to keep the HMI thread quick). 30 s after the page opened, the signals still without a value, by
+ * why. Only HmiMain's own requests, as for the page's signals; nothing written to the car. */
+#include "car_survey_1121a.h"
+enum { CAR_SURVEY_N = sizeof kCarSurvey1121A / sizeof kCarSurvey1121A[0] };
+enum { SVY_ASKS = 8, SVY_ADDS = 4, SVY_ASK_MS = 10000, SVY_ASK_RARE_MS = 60000, SVY_CHANGE_MS = 3000, SVY_CHANGES = 40,
+       SVY_SUMMARY_MS = 30000, SVY_BYTES = 36, SVY_LINES = 16 };
+struct CarSurveyState { unsigned long vptr; char* told; long ask, logged; unsigned char added, changes, have, why; unsigned char snap[SVY_BYTES]; };
+static CarSurveyState g_svy[CAR_SURVEY_N];
+static int g_svy_on = 0, g_svy_found = 0, g_svy_summary = 0;
+static unsigned g_svy_next = 0;
+static void survey_install(void* self) {
+    g_svy_found = 0;
+    for (unsigned i = 0; i < CAR_SURVEY_N; ++i) {
+        unsigned long* vt = (unsigned long*)dlsym(self, kCarSurvey1121A[i].vt);
+        int ok = vt && vt[5] == g_car_dc[7].at && vt[15] == g_car_dc[4].at && kCarSurvey1121A[i].n <= SVY_BYTES;
+        g_svy[i].vptr = ok ? (unsigned long)(vt + 2) : 0;
+        g_svy_found += ok;
+    }
+}
+static void survey_reset() {
+    for (unsigned i = 0; i < CAR_SURVEY_N; ++i) { g_svy[i].ask = 0; g_svy[i].logged = 0; g_svy[i].changes = 0; g_svy[i].have = 0; }
+    g_svy_summary = 0; g_svy_next = 0;
+}
+static void survey_value(const CarSurveySig& s, const unsigned char* v, int first) {
+    static const char hx[] = "0123456789abcdef";
+    char b[256]; unsigned n = put_str(b, 0, first ? "car survey: " : "car survey: change "); n = put_str(b, n, s.name);
+    n = put_str(b, n, " =");
+    for (unsigned j = 0; j < s.n && n + 4 < sizeof b; ++j) { b[n++] = ' '; b[n++] = hx[v[j] >> 4]; b[n++] = hx[v[j] & 15]; }
+    b[n] = 0; clog(b);
+}
+/* 30 s after the page opened: how many have a value, and the names of the rest by why (lines of at most ~200). */
+static void survey_summary() {
+    static const char* const kHead[] = {"", "proxy not connected: ", "another class: ", "not attached (no function): ",
+                                        "attached elsewhere: ", "attached, no answer: "};
+    int have = 0;
+    for (unsigned i = 0; i < CAR_SURVEY_N; ++i) have += g_svy[i].vptr && g_svy[i].why == CAR_WHY_VALUE;
+    char b[256]; unsigned n = put_str(b, 0, "car survey: 30 s after opening, "); n = put_int(b, n, have);
+    n = put_str(b, n, " of "); n = put_int(b, n, g_svy_found); n = put_str(b, n, " signals have a value"); b[n] = 0; clog(b);
+    for (unsigned w = CAR_WHY_PROXY; w < IBA_N(kHead); ++w) {
+        n = 0;
+        for (unsigned i = 0; i < CAR_SURVEY_N; ++i) {
+            if (!g_svy[i].vptr || g_svy[i].why != w) continue;
+            unsigned len = 0; while (kCarSurvey1121A[i].name[len]) ++len;
+            if (n && n + len + 3 > 200) { b[n] = 0; clog(b); n = 0; }
+            n = put_str(b, n, n ? ", " : "car survey: "); if (n == 12) n = put_str(b, n, kHead[w]);
+            n = put_str(b, n, kCarSurvey1121A[i].name);
+        }
+        if (n) { b[n] = 0; clog(b); }
+    }
+}
+static void survey_tick(long now, char* const* px) {
+    int asks = 0, adds = 0, lines = 0;
+    unsigned last = g_svy_next;
+    for (unsigned k = 0; k < CAR_SURVEY_N; ++k) {
+        unsigned i = g_svy_next + k; if (i >= CAR_SURVEY_N) i -= CAR_SURVEY_N;
+        const CarSurveySig& s = kCarSurvey1121A[i];
+        CarSurveyState& st = g_svy[i];
+        if (!st.vptr) continue;
+        char* p = px[s.proxy];
+        char* sig = p ? p + s.at : 0;
+        if (!sig) { st.told = 0; st.why = CAR_WHY_PROXY; continue; }
+        if (*(unsigned long*)sig != st.vptr) { st.told = 0; st.why = CAR_WHY_VTABLE; continue; }
+        if (!*(char**)(sig + 20) && s.fn && !st.added && adds < SVY_ADDS) {
+            st.added = 1; ++adds;
+            ((void (*)(void*, void*, unsigned))g_car_dc[6].at)(sig, p, s.fn);
+        }
+        if (*(char**)(sig + 20) != p) { st.told = 0; st.why = *(char**)(sig + 20) ? CAR_WHY_ELSEWHERE : CAR_WHY_NOT_ATTACHED; continue; }
+        int there = ((int (*)(void*))g_car_dc[3].at)(sig);
+        int due = st.told != sig || !st.ask || now - st.ask >= (there ? SVY_ASK_RARE_MS : SVY_ASK_MS);
+        if (due && asks < SVY_ASKS) {
+            if (st.told != sig) { st.told = sig; ((int (*)(void*))g_car_dc[4].at)(sig); }
+            st.ask = now ? now : 1; car_ask(sig); ++asks; last = i + 1;
+        }
+        st.why = there ? CAR_WHY_VALUE : CAR_WHY_NO_ANSWER;
+        if (!there || !g_logs || lines >= SVY_LINES) continue;
+        const unsigned char* v = (const unsigned char*)sig + 112;
+        int same = st.have;
+        for (unsigned j = 0; same && j < s.n; ++j) same = st.snap[j] == v[j];
+        if (same || (st.have && (st.changes >= SVY_CHANGES || now - st.logged < SVY_CHANGE_MS))) continue;
+        survey_value(s, v, !st.have); ++lines;
+        for (unsigned j = 0; j < s.n; ++j) st.snap[j] = v[j];
+        if (st.have) ++st.changes;
+        st.have = 1; st.logged = now;
+    }
+    g_svy_next = last >= CAR_SURVEY_N ? 0 : last;
+    if (!g_svy_summary && g_logs && now - g_car_opened >= SVY_SUMMARY_MS) { g_svy_summary = 1; survey_summary(); }
+}
+/* Once per library load, at the first page open: this HmiMain's build, the code called (fingerprints), the vtables. No
+ * HmiMain calls. Any mismatch: off, and the page shows "--". */
+static void cardata_install(void* self) {
+    g_car_installed = 1; g_car_ok = 0;
+    const IbaProfile* pr = iba_profile_select();
+    if (!self || !pr || !str_eq(pr->name, kCarProfile)) { clog("car data: the car's signals not read in this HmiMain"); clog_val("car data ready", 0); return; }
+    static const int used[] = {3, 4, 6, 7, 8, 9, 10, 11};
+    int ok = 1, found = 0;
+    for (unsigned i = 0; ok && i < IBA_N(used); ++i)
+        ok = dark_fnv((const unsigned char*)g_car_dc[used[i]].at, g_car_dc[used[i]].bytes) == g_car_dc[used[i]].fnv;
+    if (!ok) clog("car data: HmiMain's signal code differs");
+    for (int i = 0; ok && i < CAR_PX_N; ++i) {
+        const CarProxy& x = kCarProxy1121A[i];
+        unsigned long* vt = (unsigned long*)dlsym(self, x.vt);
+        ok = vt && dark_fnv((const unsigned char*)x.get.at, x.get.bytes) == x.get.fnv;
+        g_car_px_vptr[i] = vt ? (unsigned long)(vt + 2) : 0;
+        g_car_px_down[i] = 0;
+        if (!ok) car_log("car data: the ", kCarProxyName[i], " proxy differs");
+    }
+    for (int i = 0; ok && i < CAR_SIG_N; ++i) {
+        unsigned long* st = (unsigned long*)dlsym(self, kCarSig1121A[i].vt);
+        ok = st && st[5] == g_car_dc[7].at && st[15] == g_car_dc[4].at;
+        g_car_sig[i].vptr = ok ? (unsigned long)(st + 2) : 0;
+        g_car_sig[i].told = 0; g_car_sig[i].ask = 0; g_car_sig[i].added = 0;
+        found += ok;
+        if (!ok) car_log("car data: signal not recognised: ", kCarSig1121A[i].vt, "");
+    }
+    for (int r = 0; r < CAR_ALL; ++r) g_car_logged[r] = 0;
+    g_car_ok = ok;
+    if (ok) survey_install(self);
+    if (g_logs) {
+        char b[64]; unsigned n = put_str(b, 0, "car data ready="); n = put_int(b, n, ok); n = put_str(b, n, " (signals ");
+        n = put_int(b, n, found); n = put_str(b, n, " of "); n = put_int(b, n, CAR_SIG_N); n = put_str(b, n, ")"); b[n] = 0; clog(b);
+    }
+}
+static void cardata_tick(long now) {
+    if (!g_car_open || !g_car_ok || (g_car_read && now - g_car_read < CAR_READ_MS)) return;
+    g_car_read = now ? now : 1;
+    char* px[CAR_PX_N];
+    for (int i = 0; i < CAR_PX_N; ++i) {
+        char* p = (char*)((void* (*)(int))kCarProxy1121A[i].get.at)(0);
+        int up = p && *(unsigned long*)p == g_car_px_vptr[i] && *(int*)(p + 88) == 2 && *(void**)(p + 52);
+        px[i] = up ? p : 0;
+        if (!up != g_car_px_down[i]) {
+            g_car_px_down[i] = !up;
+            if (up) car_log("car data: ", kCarProxyName[i], " proxy connected");
+            else if (g_logs) {   /* which check failed: no instance, another class, or not connected (state, link) */
+                int vt = p && *(unsigned long*)p == g_car_px_vptr[i];
+                char b[160]; unsigned n = put_str(b, 0, "car data: "); n = put_str(b, n, kCarProxyName[i]);
+                n = put_str(b, n, " proxy not connected (instance "); n = put_int(b, n, p != 0); n = put_str(b, n, ", class ok ");
+                n = put_int(b, n, vt); n = put_str(b, n, ", state "); n = put_int(b, n, vt ? *(int*)(p + 88) : -1);
+                n = put_str(b, n, ", link "); n = put_int(b, n, vt ? *(void**)(p + 52) != 0 : -1); n = put_str(b, n, ")"); b[n] = 0;
+                clog(b);
+            }
+        }
+    }
+    char* sp[CAR_SIG_N];                                   /* the signals with a value now */
+    for (int i = 0; i < CAR_SIG_N; ++i) {
+        const CarSig& s = kCarSig1121A[i];
+        CarSigState& st = g_car_sig[i];
+        char* p = px[s.proxy];
+        char* sig = p ? p + s.at : 0;
+        sp[i] = 0;
+        if (!sig) { st.told = 0; st.why = CAR_WHY_PROXY; continue; }
+        if (*(unsigned long*)sig != st.vptr) { st.told = 0; st.why = CAR_WHY_VTABLE; continue; }
+        if (!*(char**)(sig + 20) && s.fn && !st.added) {
+            st.added = 1;
+            ((void (*)(void*, void*, unsigned))g_car_dc[6].at)(sig, p, s.fn);
+            if (g_logs) {
+                char b[112]; unsigned n = put_str(b, 0, "car data: function 0x"); n = put_hex(b, n, s.fn);
+                n = put_str(b, n, " added to HmiMain's "); n = put_str(b, n, kCarProxyName[s.proxy]); n = put_str(b, n, " proxy"); b[n] = 0;
+                clog_val(b, *(char**)(sig + 20) == p);
+            }
+        }
+        if (*(char**)(sig + 20) != p) { st.told = 0; st.why = *(char**)(sig + 20) ? CAR_WHY_ELSEWHERE : CAR_WHY_NOT_ATTACHED; continue; }
+        if (st.told != sig) { st.told = sig; ((int (*)(void*))g_car_dc[4].at)(sig); }
+        int there = ((int (*)(void*))g_car_dc[3].at)(sig);
+        if (!st.ask || now - st.ask >= (there ? CAR_ASK_RARE_MS : CAR_ASK_MS)) { st.ask = now ? now : 1; car_ask(sig); if (st.asks < 0xffff) ++st.asks; }
+        st.why = there ? CAR_WHY_VALUE : CAR_WHY_NO_ANSWER;
+        if (there) sp[i] = sig;
+    }
+    CarValues v; unsigned char from[CAR_ALL];
+    car_pick(kCarSrc1121A, IBA_N(kCarSrc1121A), (const unsigned char* const*)sp, &v, from);
+    for (int r = 0; r < CAR_ALL; ++r) {
+        if (!v.have[r] || g_car_logged[r] || !g_logs) continue;
+        const CarSrc& c = kCarSrc1121A[from[r]];
+        g_car_logged[r] = 1;
+        char b[160]; unsigned n = put_str(b, 0, "car data: "); n = put_str(b, n, kCarName[r]); n = put_str(b, n, " = ");
+        n = put_int(b, n, (int)v.v[r]); n = put_str(b, n, " (raw 0x"); n = put_hex(b, n, car_raw(sp[c.sig], c.f));
+        n = put_str(b, n, ", from "); n = put_str(b, n, kCarSig1121A[c.sig].vt); n = put_str(b, n, ")"); b[n] = 0;
+        clog(b);
+    }
+    for (int r = 0; r < CAR_ALL; ++r)
+        if (!v.have[r] && !g_car_quiet[r] && now - g_car_opened >= CAR_QUIET_MS) {
+            g_car_quiet[r] = 1; car_log("car data: no value from ", kCarName[r], "");
+        }
+    /* and once per page open, why each signal still has none */
+    static const char* const kWhy[] = {"", "its proxy is not connected", "another class at its place",
+                                       "not attached to its proxy (HmiMain has no function for it)", "attached to another object",
+                                       "attached, asked, no answer from the car"};
+    if (g_logs && !g_car_sig_told && now - g_car_opened >= CAR_QUIET_MS) {
+        g_car_sig_told = 1;
+        for (int i = 0; i < CAR_SIG_N; ++i) {
+            const CarSigState& st = g_car_sig[i];
+            if (st.why == CAR_WHY_VALUE || st.why >= IBA_N(kWhy)) continue;
+            char b[200]; unsigned n = put_str(b, 0, "car data: "); n = put_str(b, n, kCarSig1121A[i].vt); n = put_str(b, n, ": ");
+            n = put_str(b, n, kWhy[st.why]); n = put_str(b, n, " (asked "); n = put_int(b, n, st.asks);
+            n = put_str(b, n, st.added ? " times, function added by us)" : " times)"); b[n] = 0;
+            clog(b);
+        }
+    }
+    g_car_v = v;
+    cardata_lines();
+    if (g_svy_on) survey_tick(now, px);
+}
+static void car_set_open(int open) {
+    if (g_auto_ready) pthread_mutex_lock(g_auto_mtx);
+    g_car_open = open;
+    if (g_auto_ready) pthread_mutex_unlock(g_auto_mtx);
+}
+/* The library is going (hmi_destroy). Nothing to give back: nothing is hooked. Not at a session's end: the page works
+ * without one. */
+static void cardata_restore() { car_set_open(0); }
+/* The Car data page opened (1 the CarPlay page's, 2 the Vehicle Info entry's) or closed (0): CPPlugin's Car data button
+ * and the focus events (HMI thread). The other page opening while one is open: its lines are sent at once. Opening:
+ * the checks (once), "--" in every line at once, and the worker queuing auto_tick while the page stays open.
+ * No CarPlay session is needed: the load that comes before (the button loads this library as the Settings buttons
+ * do) sets up both the worker and the executor, as cicplay_hmi_bind runs auto_runtime_init (g_auto_ready) and, on
+ * the HMI thread or with the ProcUnit CPPlugin captured at cpl_create, iba_capture_pu (g_iba_marshal_ok). */
+static void hmi_on_car(void*, int open) {
+    if (!open) {
+        if (!g_car_open) return;
+        car_set_open(0);
+        clog("car data: page closed");
+        return;
+    }
+    int model = open == 2 ? MODEL_VI_CAR_FIRST : MODEL_CAR_FIRST;
+    if (g_car_open) {
+        if (model == g_car_model) return;
+        g_car_model = model;
+        for (int i = 0; i < CAR_LINES; ++i) g_car_line[i][0] = 0;
+        cardata_lines();
+        clog("car data: now on the other page");
+        return;
+    }
+    g_car_model = model;
+    if (!g_car_installed) cardata_install(dlopen(0, 2));
+    for (int r = 0; r < CAR_ALL; ++r) { g_car_v.have[r] = 0; g_car_quiet[r] = 0; }
+    for (int i = 0; i < CAR_LINES; ++i) g_car_line[i][0] = 0;
+    for (int i = 0; i < CAR_SIG_N; ++i) { g_car_sig[i].ask = 0; g_car_sig[i].asks = 0; }   /* asked again at once */
+    g_car_sig_told = 0;
+    g_svy_on = file_exists(CPL_CARSURVEY_ON) && g_svy_found;
+    if (g_svy_on) survey_reset();
+    g_car_read = 0; g_car_opened = mono_ms();
+    cardata_lines();
+    if (!g_car_ok) { clog("car data: page opened, nothing read (car data ready=0)"); return; }
+    car_set_open(1);
+    clog(open == 2 ? "car data: page opened (Vehicle Info)" : "car data: page opened");
+    if (g_svy_on && g_logs) {
+        char b[96]; unsigned n = put_str(b, 0, "car survey: on, "); n = put_int(b, n, g_svy_found); n = put_str(b, n, " of ");
+        n = put_int(b, n, CAR_SURVEY_N); n = put_str(b, n, " signals recognised"); b[n] = 0; clog(b);
+    }
+    if (!auto_request(0)) clog("car data: the worker did not start, nothing read");
+}
+
+/* ---- online services (the Vehicle Info entry's "Online services" page, CPPlugin.xml state 510) ----
+ * online_data.h makes the lines. BMW Online's provisioning lives in the Combox; HmiMain sees it through its online
+ * services proxy (CPxyDUMM) and the Combox's data link through CPxyDataComIP. Both are read as the car page reads the
+ * car: each proxy's instance, connected as dark mode checks the vehicle one; each signal HmiMain attached to its proxy
+ * asked to report its changes (once per watch) and for its value (at the watch's start, then every 30 s until one is
+ * there), HmiMain's own notify and Get. Signals HmiMain did not attach are not read (no function is added for them).
+ * Logged: each signal's bytes from +112, the first value of a watch and each change (60 a watch). Watched while the page
+ * is open, for 10 minutes after "Update services", and for 10 minutes after the library loads with onlinelog.on or
+ * provauto.on (CPPlugin then loads it at boot, even with autostart.off). Never read: the vehicle profile (it may hold
+ * the VIN), the portal access data, the modem's status.
+ * "Update services": what HmiMain's own button does (COnlineServicesStatusController::onServicesRefresh, 0x086d4834):
+ * CProvisioningControl (+5980) sent with 0, through HmiMain's code (0x08bb7b54). With provauto.on, once a library load,
+ * 60 s after the online services proxy is connected. On the HMI thread; only in the build whose code was read. */
+#include "online_data.h"
+static const DarkCode kOnlineCode1121A[] = {
+    {0x08bb4438UL, 0x3a, 0xf3ddadc0u},    /* CPxyDUMM: the instance (service 0xdd), 0 if there is none */
+    {0x08d00860UL, 0x3a, 0xf3ddadc0u},    /* CPxyDataComIP: the instance (service 0xdc); same code, the vtable tells them apart */
+    {0x08bb7b54UL, 0x7a, 0x1ae4924au},    /* CProvisioningControl: send (sig, u8) as a message of operation 0 */
+    {0x08bbbde0UL, 0x22, 0x10ffa172u},    /*   its argument's writer, called by the send */
+};
+enum { ONL_PX_DUMM, ONL_PX_DATA, ONL_PX_N };
+static const char* const kOnlinePxVt[ONL_PX_N] = {"_ZTV8CPxyDUMM", "_ZTV13CPxyDataComIP"};
+static const char* const kOnlinePxName[ONL_PX_N] = {"online services", "data link"};
+/* n: the bytes logged from +112 (up to the next member); value: the ONL_* that the int at +124 gives (ONL_N: none) */
+struct OnlineSig { unsigned char proxy, n, value; unsigned short at; const char *vt, *name; };
+static const OnlineSig kOnlineSig1121A[] = {
+    {ONL_PX_DUMM, 20, ONL_PROV, 6120, "_ZTVN8CPxyDUMM18CProvisioningStateE", "provisioning state"},
+    {ONL_PX_DUMM, 16, ONL_N, 4844, "_ZTVN8CPxyDUMM12CDUMMVersionE", "online services version"},
+    {ONL_PX_DUMM, 24, ONL_N, 6796, "_ZTVN8CPxyDUMM26CProvisioningConfigurationE", "provisioning configuration"},
+    {ONL_PX_DATA, 16, ONL_DATA, 3936, "_ZTVN13CPxyDataComIP21CDataConnectionStatusE", "data connection"},
+    {ONL_PX_DATA, 24, ONL_NET, 2008, "_ZTVN13CPxyDataComIP21CCurrentNetworkStatusE", "network"},
+    {ONL_PX_DATA, 16, ONL_AVAIL, 4200, "_ZTVN13CPxyDataComIP22CNetAvailabilityStatusE", "net availability"},
+    {ONL_PX_DATA, 24, ONL_N, 2144, "_ZTVN13CPxyDataComIP24CCurrentConnectionStatusE", "connection"},
+};
+enum { ONL_SIGS = sizeof kOnlineSig1121A / sizeof kOnlineSig1121A[0], ONL_BYTES = 24, ONL_READ_MS = 1000,
+       ONL_ASK_MS = 30000, ONL_WATCH_MS = 600000, ONL_AUTO_MS = 60000, ONL_CHANGES = 60, ONL_LINE_CAP = 96,
+       ONL_CONTROL_AT = 5980, ONL_CONTROL_FN = 0xc51 };
+struct OnlineSigState { unsigned long vptr; char* told; long ask; unsigned char have, changes; unsigned char snap[ONL_BYTES]; };
+static OnlineSigState g_onl_sig[ONL_SIGS];
+static unsigned long g_onl_px_vptr[ONL_PX_N], g_onl_ctl_vptr = 0;
+static unsigned char g_onl_px_up[ONL_PX_N];               /* 0 down, 1 up, 2 not known yet (each watch logs it) */
+static int g_onl_installed = 0, g_onl_ok = 0, g_onl_send_ok = 0, g_onl_page = 0, g_onl_auto = 0, g_onl_auto_sent = 0;
+static int g_onl_ctl_added = 0;
+static volatile int g_onl_boot = 0;                        /* the boot watch asked for (ao thread): started on the HMI thread */
+static long g_onl_read = 0, g_onl_until = 0, g_onl_ref = 0, g_onl_dumm_up = 0;
+static const char* g_onl_ref_name = "";
+static OnlineValues g_onl_v;
+static char g_onl_line[ONL_LINES][ONL_LINE_CAP];
+
+static void onl_set_watching(int on) {
+    if (g_auto_ready) pthread_mutex_lock(g_auto_mtx);
+    g_onl_watching = on;
+    if (g_auto_ready) pthread_mutex_unlock(g_auto_mtx);
+}
+static void online_install(void* self) {
+    g_onl_installed = 1; g_onl_ok = 0; g_onl_send_ok = 0;
+    const IbaProfile* pr = iba_profile_select();
+    if (!self || !pr || !str_eq(pr->name, kCarProfile)) { clog("online: not read in this HmiMain"); clog_val("online ready", 0); return; }
+    static const int used[] = {3, 4, 7, 8, 9, 10, 11};
+    int ok = 1, found = 0;
+    for (unsigned i = 0; ok && i < IBA_N(used); ++i)
+        ok = dark_fnv((const unsigned char*)g_car_dc[used[i]].at, g_car_dc[used[i]].bytes) == g_car_dc[used[i]].fnv;
+    for (int i = 0; ok && i < ONL_PX_N; ++i)
+        ok = dark_fnv((const unsigned char*)kOnlineCode1121A[i].at, kOnlineCode1121A[i].bytes) == kOnlineCode1121A[i].fnv;
+    if (!ok) clog("online: HmiMain's code differs");
+    for (int i = 0; ok && i < ONL_PX_N; ++i) {
+        unsigned long* vt = (unsigned long*)dlsym(self, kOnlinePxVt[i]);
+        g_onl_px_vptr[i] = vt ? (unsigned long)(vt + 2) : 0;
+        g_onl_px_up[i] = 2;
+        ok = vt != 0;
+        if (!ok) car_log("online: the ", kOnlinePxName[i], " proxy's class is not there");
+    }
+    for (int i = 0; ok && i < ONL_SIGS; ++i) {
+        unsigned long* st = (unsigned long*)dlsym(self, kOnlineSig1121A[i].vt);
+        int good = st && st[5] == g_car_dc[7].at && st[15] == g_car_dc[4].at;
+        g_onl_sig[i].vptr = good ? (unsigned long)(st + 2) : 0;   /* 0: never matches, the signal is not read */
+        found += good;
+        if (!good) car_log("online: signal not recognised: ", kOnlineSig1121A[i].vt, "");
+    }
+    if (ok) {
+        unsigned long* ct = (unsigned long*)dlsym(self, "_ZTVN8CPxyDUMM20CProvisioningControlE");
+        g_onl_send_ok = ct && ct[5] == g_car_dc[7].at && ct[15] == g_car_dc[4].at &&
+                        dark_fnv((const unsigned char*)g_car_dc[6].at, g_car_dc[6].bytes) == g_car_dc[6].fnv &&
+                        dark_fnv((const unsigned char*)kOnlineCode1121A[2].at, kOnlineCode1121A[2].bytes) == kOnlineCode1121A[2].fnv &&
+                        dark_fnv((const unsigned char*)kOnlineCode1121A[3].at, kOnlineCode1121A[3].bytes) == kOnlineCode1121A[3].fnv;
+        g_onl_ctl_vptr = g_onl_send_ok ? (unsigned long)(ct + 2) : 0;
+    }
+    g_onl_ok = ok;
+    if (g_logs) {
+        char b[96]; unsigned n = put_str(b, 0, "online ready="); n = put_int(b, n, ok); n = put_str(b, n, " (signals ");
+        n = put_int(b, n, found); n = put_str(b, n, " of "); n = put_int(b, n, ONL_SIGS); n = put_str(b, n, ", update services ");
+        n = put_int(b, n, g_onl_send_ok); n = put_str(b, n, ")"); b[n] = 0; clog(b);
+    }
+}
+/* The proxy's instance if it is connected, else 0; a change is logged (with which check failed). */
+static char* online_proxy(int i, long now) {
+    char* p = (char*)((void* (*)(int))kOnlineCode1121A[i].at)(0);
+    int vt = p && *(unsigned long*)p == g_onl_px_vptr[i];
+    int up = vt && *(int*)(p + 88) == 2 && *(void**)(p + 52);
+    if (i == ONL_PX_DUMM) { if (!up) g_onl_dumm_up = 0; else if (!g_onl_dumm_up) g_onl_dumm_up = now ? now : 1; }
+    if (up != g_onl_px_up[i]) {
+        g_onl_px_up[i] = (unsigned char)up;
+        if (up) car_log("online: ", kOnlinePxName[i], " proxy connected");
+        else if (g_logs) {
+            char b[160]; unsigned n = put_str(b, 0, "online: "); n = put_str(b, n, kOnlinePxName[i]);
+            n = put_str(b, n, " proxy not connected (instance "); n = put_int(b, n, p != 0); n = put_str(b, n, ", class ok ");
+            n = put_int(b, n, vt); n = put_str(b, n, ", state "); n = put_int(b, n, vt ? *(int*)(p + 88) : -1);
+            n = put_str(b, n, ", link "); n = put_int(b, n, vt ? *(void**)(p + 52) != 0 : -1); n = put_str(b, n, ")"); b[n] = 0;
+            clog(b);
+        }
+    }
+    return up ? p : 0;
+}
+/* The lines, only while the page is open; only the ones that changed are sent. */
+static void online_lines() {
+    if (!g_onl_page || !g_app) return;
+    for (int i = 0; i < ONL_LINES; ++i) {
+        char t[ONL_LINE_CAP];
+        online_line(t, sizeof t, i, &g_onl_v);
+        if (str_eq(t, g_onl_line[i])) continue;
+        copy_str(g_onl_line[i], t, sizeof g_onl_line[i]);
+        ui(g_app, MODEL_ONL_FIRST + i, t);
+    }
+}
+/* A watch starts (again): each signal asked and told again, its next value logged as the first; until 10 minutes from
+ * now (the page: while it is open). why: what the log's times are counted from. */
+static void online_watch(long now, const char* why, int minutes) {
+    for (int i = 0; i < ONL_SIGS; ++i) { g_onl_sig[i].told = 0; g_onl_sig[i].ask = 0; g_onl_sig[i].have = 0; g_onl_sig[i].changes = 0; }
+    for (int i = 0; i < ONL_PX_N; ++i) g_onl_px_up[i] = 2;
+    g_onl_ref = now ? now : 1; g_onl_ref_name = why;
+    if (minutes && (!g_onl_until || now + ONL_WATCH_MS - g_onl_until > 0)) g_onl_until = now + ONL_WATCH_MS;
+    else if (!g_onl_until || now - g_onl_until > 0) g_onl_until = now;
+    g_onl_read = 0;
+    onl_set_watching(1);
+    if (!auto_request(0)) clog("online: the worker did not start, nothing read");
+}
+static void online_send(long now, const char* why) {
+    if (!g_onl_installed) online_install(dlopen(0, 2));
+    char* p = g_onl_ok && g_onl_send_ok ? online_proxy(ONL_PX_DUMM, now) : 0;
+    char* sig = p ? p + ONL_CONTROL_AT : 0;
+    const char* no = !g_onl_ok || !g_onl_send_ok ? "not this HmiMain, or its code differs" : !p ? "the online services proxy is not connected"
+                   : *(unsigned long*)sig != g_onl_ctl_vptr ? "another class at the control's place" : 0;
+    if (!no && !*(char**)(sig + 20) && !g_onl_ctl_added) {   /* HmiMain's own function for it, as the car page adds one */
+        g_onl_ctl_added = 1;
+        ((void (*)(void*, void*, unsigned))g_car_dc[6].at)(sig, p, ONL_CONTROL_FN);
+        clog_val("online: function 0xc51 added to HmiMain's online services proxy", *(char**)(sig + 20) == p);
+    }
+    if (!no && *(char**)(sig + 20) != p) no = "the control is not attached to its proxy";
+    g_onl_v.before_have = g_onl_v.have[ONL_PROV]; g_onl_v.before = g_onl_v.v[ONL_PROV];
+    char b[200]; unsigned n = put_str(b, 0, "online: update services ("); n = put_str(b, n, why); n = put_str(b, n, ") ");
+    if (no) {
+        g_onl_v.send = ONL_SEND_IMPOSSIBLE;
+        n = put_str(b, n, "not possible: "); n = put_str(b, n, no);
+    } else {
+        int r = ((int (*)(void*, unsigned))kOnlineCode1121A[2].at)(sig, 0);
+        g_onl_v.send = r ? ONL_SEND_SENT : ONL_SEND_REFUSED;
+        n = put_str(b, n, r ? "sent" : "not sent: HmiMain's send returned 0");
+    }
+    n = put_str(b, n, ", provisioning state before ");
+    if (g_onl_v.before_have) n = put_int(b, n, (int)g_onl_v.before); else n = put_str(b, n, "--");
+    b[n] = 0; clog(b);
+    online_watch(now, "update services", 1);
+    online_lines();
+}
+static void online_tick(long now) {
+    if (!g_onl_watching) return;
+    if (g_onl_boot) {
+        g_onl_boot = 0;
+        g_onl_auto = file_exists(CPL_PROVAUTO_ON);
+        clog(g_onl_auto ? "online: watching for 10 minutes after the library load, update services after 60 s (provauto.on)"
+                        : "online: watching for 10 minutes after the library load (onlinelog.on)");
+        online_watch(now, "library load", 1);
+    }
+    if (!g_onl_page && (!g_onl_until || now - g_onl_until >= 0)) {
+        onl_set_watching(0); g_onl_until = 0;
+        clog("online: watch ended");
+        return;
+    }
+    if (g_onl_read && now - g_onl_read < ONL_READ_MS) return;
+    g_onl_read = now ? now : 1;
+    if (!g_onl_installed) online_install(dlopen(0, 2));
+    if (!g_onl_ok) { online_lines(); if (!g_onl_page) { onl_set_watching(0); g_onl_until = 0; } return; }
+    char* px[ONL_PX_N];
+    for (int i = 0; i < ONL_PX_N; ++i) px[i] = online_proxy(i, now);
+    OnlineValues v = g_onl_v;
+    for (int r = 0; r < ONL_N; ++r) v.have[r] = 0;
+    int lines = 0;
+    for (int i = 0; i < ONL_SIGS; ++i) {
+        const OnlineSig& s = kOnlineSig1121A[i];
+        OnlineSigState& st = g_onl_sig[i];
+        char* p = px[s.proxy];
+        char* sig = p ? p + s.at : 0;
+        if (!sig || *(unsigned long*)sig != st.vptr || *(char**)(sig + 20) != p) { st.told = 0; continue; }
+        if (st.told != sig) { st.told = sig; ((int (*)(void*))g_car_dc[4].at)(sig); }
+        int there = ((int (*)(void*))g_car_dc[3].at)(sig);
+        if (!st.ask || (!there && now - st.ask >= ONL_ASK_MS)) { st.ask = now ? now : 1; car_ask(sig); }
+        if (!there) continue;
+        if (s.value < ONL_N) { v.have[s.value] = 1; v.v[s.value] = *(int*)(sig + 124); }
+        const unsigned char* d = (const unsigned char*)sig + 112;
+        int same = st.have;
+        for (int k = 0; same && k < s.n; ++k) same = st.snap[k] == d[k];
+        if (same) continue;
+        if (g_logs && st.changes < ONL_CHANGES && lines < 8) {
+            char b[200]; unsigned n = put_str(b, 0, "online: "); n = put_str(b, n, s.name); n = put_str(b, n, st.have ? " changed: " : " = ");
+            n += online_bytes(b + n, sizeof b - 40 - n, d, s.n);
+            n = put_str(b, n, " ("); n = put_int(b, n, (int)((now - g_onl_ref) / 1000)); n = put_str(b, n, " s after ");
+            n = put_str(b, n, g_onl_ref_name); n = put_str(b, n, ")"); b[n] = 0;
+            clog(b);
+            ++lines;
+            if (++st.changes == ONL_CHANGES) car_log("online: ", s.name, ": no more changes logged in this watch");
+        } else if (lines >= 8) continue;                    /* logged at the next tick */
+        for (int k = 0; k < s.n; ++k) st.snap[k] = d[k];
+        st.have = 1;
+    }
+    g_onl_v = v;
+    online_lines();
+    if (g_onl_auto && !g_onl_auto_sent && g_onl_dumm_up && now - g_onl_dumm_up >= ONL_AUTO_MS) {
+        g_onl_auto_sent = 1;
+        online_send(now, "automatic, provauto.on");
+    }
+}
+/* The library loaded with onlinelog.on or provauto.on (hmi_ao_loop, its thread): the watch starts on the HMI thread. */
+static void online_boot() {
+    if (!file_exists(CPL_ONLINELOG_ON) && !file_exists(CPL_PROVAUTO_ON)) return;
+    g_onl_boot = 1;
+    onl_set_watching(1);
+    if (!auto_request(0)) clog("online: the worker did not start, nothing read");
+}
+/* The page opened (1) or closed (0), or its Update services button (2): CPPlugin's buttons and focus events, HMI thread. */
+static void hmi_on_online(int what) {
+    long now = mono_ms();
+    if (what == 2) { online_send(now, "button"); return; }
+    if (!what) {
+        if (!g_onl_page) return;
+        g_onl_page = 0;
+        clog("online: page closed");
+        return;
+    }
+    if (g_onl_page) return;
+    g_onl_page = 1;
+    for (int i = 0; i < ONL_LINES; ++i) g_onl_line[i][0] = 0;
+    clog("online: page opened");
+    online_lines();
+    online_watch(now, "page open", 0);
 }
 
 /* ---- steering-wheel single-button hooks (CPTTButton1 + CTelephoneButton) ----
@@ -5312,6 +5922,7 @@ static void ao_wait(int for_usb, int for_settle, long armed, long usb_ms) {
 }
 static void hmi_ao_loop(volatile int* quit_flag) {
     if (!quit_flag || *quit_flag || !g_app) return;
+    online_boot();
     g_ao_off = file_exists(CPL_AUTO_OFF);
     g_ao_crash = file_exists(CPL_AUTO_MARK);
     if (g_ao_crash) clog("auto-open: autostart.run is there (CPPlugin took it for a crash) -> off");
@@ -5410,7 +6021,10 @@ static void hmi_on_disconnect(void* app) {
 /* Each shows its setting ("Radio with CarPlay: on") and turns it over when pressed (cicplay_hmi_setting). They write
    the files a stick sets, so a stick install sets them again from the stick: keeppic.on (switches.list), and the
    nav_outside line of buttons.txt. */
-static int setting_nav_on() { return btn_cfg()->nav_outside != CPL_ACT_STOCK; }
+static int setting_nav_on() {
+    if (!g_btn_loaded) buttons_load();   /* before the first Connect: what buttons.txt says, not the defaults */
+    return btn_cfg()->nav_outside != CPL_ACT_STOCK;
+}
 static void settings_label(void* app, unsigned model, const char* en, int on) {
     char b[96];
     unsigned n = tr_append(b, 0, sizeof b, en);
@@ -5426,6 +6040,8 @@ static void settings_labels(void* app) {
     ui(app, MODEL_SETTINGS, b);
     settings_label(app, MODEL_SET_KEEPPIC, CPL_MSG_BTN_KEEPPIC, file_exists(CPL_KEEPPIC_ON));
     settings_label(app, MODEL_SET_NAV, CPL_MSG_BTN_NAV_OUTSIDE, setting_nav_on());
+    b[tr_append(b, 0, sizeof b, CPL_MSG_BTN_CAR)] = 0;
+    ui(app, MODEL_CAR, b);
 }
 /* keeppic.on: also takes effect at once (otherwise it is read at a display start). */
 static void setting_keeppic() {
@@ -5507,6 +6123,7 @@ static void hmi_destroy() {
     g_prep_stop = 1;
     mme_stop("plugin quit");   /* first: a paused owner's manual sync is not left paused */
     keys_restore();
+    cardata_restore();
     tilt_release("plugin destroyed");
     tui_keys_release("plugin destroyed");
     auto_runtime_shutdown();
@@ -5543,6 +6160,7 @@ static const cpl_hmi_ops kHmiOps = {
     &hmi_on_logs,
     &hmi_on_page_open,
     &hmi_on_dark,
+    &hmi_on_car,
     &hmi_on_keys,
     &hmi_on_focus,
     &hmi_on_visible,
@@ -5596,6 +6214,9 @@ extern "C" const cpl_hmi_ops* cicplay_hmi_bind(const cpl_hmi_host* host) {
 }
 
 /* Optional exports, found by CPPlugin.so with dlsym (with an older CPPlugin.so they are just not called). */
+
+/* The Vehicle Info entry's Online services page: what 0 closed, 1 opened, 2 its Update services button. HMI thread. */
+extern "C" void cicplay_hmi_online(void*, int what) { hmi_on_online(what); }
 
 /* The CIC's mmi.language number. On a change the settings line and the newest status line go out again. */
 extern "C" void cicplay_hmi_lang(int cic_lang) {

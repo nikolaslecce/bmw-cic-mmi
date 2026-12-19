@@ -87,12 +87,13 @@ T2UB Nano. Other RTL8821CU Wi-Fi + Bluetooth dongles should work but are unteste
 ## Settings page
 
 **Settings**, under the settings line on the CarPlay page, opens a page of its own (BACK returns to the CarPlay page).
-Its two buttons show a setting and turn it over when pressed:
+Its first two buttons show a setting and turn it over when pressed; the third opens the Dark mode page (below):
 
 - **Radio with CarPlay** (`CPLSET/keeppic.on`): another audio source picked in the CIC (RADIO, ...) while CarPlay
   plays no longer closes CarPlay. Its picture stays (hidden while the CIC shows its own screens) over the other
   source's sound and the phone's media is paused; MEDIA on the CarPlay page brings CarPlay's sound back.
 - **NAV opens CarPlay** (`nav_outside` in `CPLSET/buttons.txt`, `maps` or `stock`): see below.
+- **Dark mode**: see [Dark mode](#dark-mode).
 
 They write the same files the stick sets, so a stick install sets both again from the stick: put `keeppic.on` in
 `CPLSET/` and `nav_outside=maps` in `buttons.txt` to keep them on.
@@ -115,14 +116,88 @@ If `CHmiApplicationManager` cannot be resolved at runtime, `menu` and any `cic_h
 
 ## Dark mode
 
-**Apple CarPlay > Dark mode** sets when CarPlay is dark. A choice applies at once; only in a session that began with "Never" it applies from the next Connect. It is kept in `/mnt/hbdebug/cpl/dark.txt`, which the installer never touches.
+**Apple CarPlay > Settings > Dark mode** sets when CarPlay is dark. A choice applies at once; only in a session that began with "Never" it applies from the next Connect. It is kept in `/mnt/hbdebug/cpl/dark.txt`, which the installer never touches.
 
 - **Never** (default): CarPlay looks as it did without this setting.
 - **With lights on**: while the dipped beam is on, also in daylight when it rains.
 - **At night**: by the car's own day / night signal, which the CIC's map follows when its colours are automatic. A car that does not send it gets "With lights on".
 - **Always**.
 
-"With lights on" and "At night" need the car's signals, read so far in `B1107-501-1123B` only. The line under the choices shows what the car says now.
+"With lights on" and "At night" need the car's signals, read so far in `B1107-501-1123B` and `B1107-501-1121A` (the same code 0x24 bytes lower) only; elsewhere only "Always" acts. The line under the choices shows what the car says now.
+
+## Car data
+
+**Car data**, under Settings on the CarPlay page, opens a page with what the car reports, refreshed once a second
+while it is open (BACK returns to the CarPlay page; no phone or CarPlay session needed):
+
+- Engine and oil temperature
+- Outside temperature
+- Fuel and range
+- Average consumption and average speed (on-board computer 1)
+- Engine speed, speed and gear
+- Mileage
+
+Each reading is taken the way BMW's own Car Data Service in HmiMain takes it (the same signal, field and scaling) and
+shown in the units set on the CIC: °C or °F, km or miles, litres or US / UK gallons; the averages come in the unit
+the on-board computer uses (L/100 km, mpg, km/L; km/h or mph). Where the CIC's own unit settings do not come, the
+units the cluster shows are used (its outside temperature unit; distance and volume from the on-board computer's
+speed and consumption units). A reading the car does not send shows "--", and the
+rest keeps updating. Only HmiMain's own requests for these values are sent (and, where HmiMain did not do it itself,
+its own call that lets them in); nothing is hooked and nothing is written to the car. The chassis number and the
+location are never read.
+
+So far only `B1107-501-1121A`; on any other HmiMain, or if any code it calls differs, every line shows "--"
+(`car data ready=0` in `plugin.log`). With logging on, `plugin.log` gets `car data ready=1 (signals 11 of 11)`, the
+first value of each reading with its raw value and signal (`car data: outside temperature (0.1 C) = 22 (raw 0x98, from
+_ZTVN18CPxyKombiInterface21CKombiExternalDisplayE)`), and once per page open, 10 s after it opened, `car data: no value from …` for each reading
+still missing and, for each signal without a value, why (its proxy not connected, not attached, or asked with no
+answer); a proxy that is not connected is logged with which check failed.
+
+**Survey (test switch).** With `carsurvey.on` in `CPLSET/` (installed as `carsurvey.on` beside the binaries), the page
+also reads, while it is open, the vehicle, climate and cluster signals HmiMain has beyond these
+(`car_survey_1121a.h`, generated from HmiMain with `bmw-cic-mmi-notes/tools/gen_car_survey.py`: no chassis number,
+location, emergency or remote functions, no commands or requests), the same way: HmiMain's own requests only, at most
+8 a second. `plugin.log` gets each one's bytes from +112 the first time it has a value (`car survey: Vehicle.CBattery =
+…`), changes at most every 3 s and 40 times per page open, and 30 s after opening which signals had a value and why
+the rest did not. It is for finding which other readings this car sends; the page itself shows the same lines.
+
+## Vehicle Info entry and online services
+
+**Car data** also has an entry of its own in BMW's **Vehicle Info** menu, so it isn't reached through the CarPlay page
+alone. It is a second `<pluginApp>` (applicationType `VehicleInformation`) in `CPPlugin.xml`, handled by the same
+CPPlugin.so.
+
+The entry opens the same six lines. Its **Online services** button opens a page with what BMW Online's provisioning and
+the Combox's data link report:
+
+- the provisioning state;
+- the data connection;
+- the network and net availability;
+- what **Update services** did.
+
+The numbers are shown as they come: what they mean is not known yet. The page's **Update services** button sends what
+HmiMain's own "Update services" button sends (COnlineServicesStatusController::onServicesRefresh: CProvisioningControl
+with 0). It goes through HmiMain's own code, which is checked first. 1121A only; on any other HmiMain, or when the
+online services proxy is not connected, the line says "not possible here".
+
+With logging on, `plugin.log` gets:
+
+- each signal's bytes from +112, as hex and text, at the page's opening and at each change: `online: provisioning
+  state = 03 00 ... |....| (12 s after page open)`;
+- the proxies connecting or not, with which check failed;
+- each Update services, and HmiMain's answer to it.
+
+The vehicle profile (it may hold the chassis number), the portal access data and the modem's status are never read.
+
+**Switches.**
+- `onlinelog.on` logs the same for 10 minutes after each wake. The library loads at boot for it even with
+  `autostart.off`, but CarPlay stays off. It is for comparing a just-provisioned start with one after the car has
+  slept.
+- `provauto.on` also sends Update services once per wake, 60 s after the online services proxy connects.
+
+**Coding backup.** At every stick insert, the installer copies the files of `/dev/eeprom/Coding/Cod_Master` to the
+stick's `CODING/` folder. It also lists `/dev/eeprom` (names only) in `CICINFO.TXT`. This is read only, and the coding
+signature is left out. The files are this car's own: keep them private.
 
 ## Languages
 
