@@ -4213,7 +4213,7 @@ static void btn_press_act(MflBtnState* st, int act, const char* tag) {
         } else if (act == CPL_ACT_CALL) {
             int rc = g_cp_input(CICPLAY_IN_REQUEST_UI, CPL_UI_PHONE, 0);
             clog_btn_action(tag, "phone", "", rc);
-            if (rc == 0 && st == &g_tel && btn_cfg()->call_list) {
+            if (rc == 0 && st == &g_tel && cpl_call_list_may_start(btn_cfg())) {
                 cpl_call_list_start(&g_cl, mono_ms());
                 clog("call list: on (skip scrolls, call dials)");
             }
