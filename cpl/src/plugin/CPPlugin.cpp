@@ -119,12 +119,6 @@ enum {
     ACTION_CAR_PAGE = 400, ACTION_CAR_LINE = 404,      /* the main page's Car data button; the page's lines (no-op) */
     MODEL_CAR = 455,                                   /* that button's label (sent by libcicplay) */
     PAGE_CAR = 39, PAGE_CAR_FIRST = 40, EVENT_CAR = 409,   /* lines 40..45, their texts models 456..461 (libcicplay) */
-    /* the Vehicle Info entry (CPPlugin.xml's second pluginApp): its Car data page (state 500, lines 501..506, texts
-     * models 476..481), whose Online services button (471) opens state 510 (event 473); that page's lines (511..514,
-     * models 483..486) and its Update services button (475). The lines' actions (470, 474) do nothing. */
-    ACTION_VI_LINE = 470, ACTION_VI_ONLINE = 471, ACTION_ONL_LINE = 474, ACTION_ONL_SEND = 475,
-    PAGE_VI_CAR = 500, PAGE_VI_CAR_FIRST = 501, PAGE_ONL = 510, PAGE_ONL_FIRST = 511, EVENT_ONL = 473,
-    MODEL_VI_CAR_FIRST = 476, MODEL_ONL_FIRST = 483,
     MODEL_STATUS = 382,
     MODEL_SCREEN = 386,
     MODEL_BTN_FIRST = 440,   /* 440..443: button labels, in CPL_W_BTN_* order */
@@ -326,8 +320,6 @@ typedef void (*HmiSettingFn)(void*, int);
 static HmiLangFn sh_hmi_lang = 0;       /* libcicplay's cicplay_hmi_lang (optional export) */
 static HmiStatusFn sh_hmi_status = 0;   /* libcicplay's cicplay_hmi_status (optional export) */
 static HmiSettingFn sh_hmi_setting = 0; /* libcicplay's cicplay_hmi_setting (optional export) */
-typedef void (*HmiOnlineFn)(void*, int);
-static HmiOnlineFn sh_hmi_online = 0;   /* libcicplay's cicplay_hmi_online (optional export) */
 static const char* sh_own_status = 0;   /* the shim's last own status text (English) while libcicplay is not loaded */
 /* A status text of the shim's own. With libcicplay loaded it goes through it: translated there (the shim has no room
  * for those texts), and kept there as the newest status line, so a language change cannot bring back an older one. */
@@ -374,7 +366,6 @@ static int load_hmi(void* app) {
         const cpl_hmi_ops* ops = cicplay_hmi_bind(&host);
         if (ops && ops->version == CPL_HMI_API_VERSION) {
             sh_hmi_lang = &cicplay_hmi_lang; sh_hmi_status = &cicplay_hmi_status; sh_hmi_setting = &cicplay_hmi_setting;
-            sh_hmi_online = &cicplay_hmi_online;
             sh_hmi = ops; ok = 1;
         }
 #else
@@ -389,7 +380,6 @@ static int load_hmi(void* app) {
                     sh_hmi_lang = (HmiLangFn)dlsym(h, "cicplay_hmi_lang");
                     sh_hmi_status = (HmiStatusFn)dlsym(h, "cicplay_hmi_status");
                     sh_hmi_setting = (HmiSettingFn)dlsym(h, "cicplay_hmi_setting");
-                    sh_hmi_online = (HmiOnlineFn)dlsym(h, "cicplay_hmi_online");
                     sh_hmi = ops; ok = 1;   /* last: onLanguage uses them as soon as it is set */
                 }
                 else { sh_clog("install: libcicplay's cicplay_hmi_bind missing or another API version"); sh_status(app, CPL_MSG_LIB_INCOMPATIBLE); }
@@ -646,39 +636,6 @@ static bool onCarPage(void* obj, const bmw::Parcel&) {
 }
 static bool onCarLine(void*, const bmw::Parcel&) { return true; }
 
-/* ---------------- the Vehicle Info entry (CPPlugin.xml's second pluginApp) ---------------- */
-/* BMW's Vehicle Info menu opens state 500 itself: no action of ours runs, so the page's focus loads libcicplay when it
- * is not loaded yet (as the Car data button does). Its lines are the Car data page's (on_car 2: models 476..481), read
- * while it is open, as page 39 is. Its Online services button opens state 510, whose focus opens and closes the online
- * reading the same way; its Update services button sends HmiMain's own request (libcicplay, cicplay_hmi_online). */
-static void sh_vi_focus(void* obj, int gained, int page, int online) {
-    if (sh_logs) sh_clog_val(online ? (page ? "online page focus, gained (-1 not known)" : "online line 1 focus, gained (-1 not known)")
-                                    : (page ? "vehicle info car page focus, gained (-1 not known)" : "vehicle info car line 1 focus, gained (-1 not known)"), gained);
-    if (!page && gained == 0) return;
-    if (gained != 0 && !load_hmi(obj)) return;
-    if (!sh_hmi) return;
-    if (!online) sh_hmi->on_car(obj, gained != 0 ? 2 : 0);
-    else if (sh_hmi_online) sh_hmi_online(obj, gained != 0);
-}
-static bool onViCarFocus(void* obj, const KeyMap& map) { sh_vi_focus(obj, map_focus(&map), 1, 0); return false; }
-static bool onViCarLineFocus(void* obj, const KeyMap& map) { sh_vi_focus(obj, map_focus(&map), 0, 0); return false; }
-static bool onOnlFocus(void* obj, const KeyMap& map) { sh_vi_focus(obj, map_focus(&map), 1, 1); return false; }
-static bool onOnlLineFocus(void* obj, const KeyMap& map) { sh_vi_focus(obj, map_focus(&map), 0, 1); return false; }
-static bool onViCarParcel(void* obj, const bmw::Parcel& p) { sh_vi_focus(obj, parcel_focus(p), 1, 0); return false; }
-static bool onViCarLineParcel(void* obj, const bmw::Parcel& p) { sh_vi_focus(obj, parcel_focus(p), 0, 0); return false; }
-static bool onOnlParcel(void* obj, const bmw::Parcel& p) { sh_vi_focus(obj, parcel_focus(p), 1, 1); return false; }
-static bool onOnlLineParcel(void* obj, const bmw::Parcel& p) { sh_vi_focus(obj, parcel_focus(p), 0, 1); return false; }
-static bool onViOnline(void* obj, const bmw::Parcel&) {
-    if (load_hmi(obj) && sh_hmi_online) sh_hmi_online(obj, 1);
-    sh_trigger_event(obj, EVENT_ONL);
-    return true;
-}
-static bool onOnlSend(void* obj, const bmw::Parcel&) {
-    if (sh_logs) sh_clog("online: Update services pressed");
-    if (load_hmi(obj) && sh_hmi_online) sh_hmi_online(obj, 2);
-    return true;
-}
-
 /* ---------------- mmi.language (RHMI request model 431) ---------------- */
 /* Registered and read like vehicle.location (onLocation). Asked for when the page opens and on Connect (also
  * auto-open's), until a number has come; the CIC then sends it again whenever the language is changed. */
@@ -824,7 +781,6 @@ static void key_handlers(bmw::PluginApp* app) {
     if (add_map && add_map_sub) {
         KeyHandler keys = {app, &onKeys}, focus = {app, &onFocus}, vis = {app, &onVisible}, page = {app, &onPageFocus}, dark = {app, &onDarkFocus};
         KeyHandler car = {app, &onCarFocus}, car_line = {app, &onCarLineFocus};
-        KeyHandler vi_car = {app, &onViCarFocus}, vi_car_line = {app, &onViCarLineFocus}, onl = {app, &onOnlFocus}, onl_line = {app, &onOnlLineFocus};
         add_map(app, CP_KEYS, keys);
         add_map_sub(app, CP_SCREEN, 1, focus);
         add_map_sub(app, CP_SCREEN, CP_EVENT_VISIBLE, vis);
@@ -834,10 +790,6 @@ static void key_handlers(bmw::PluginApp* app) {
         add_map_sub(app, PAGE_DARK_FIRST, 1, dark);
         add_map_sub(app, PAGE_CAR, 1, car);
         add_map_sub(app, PAGE_CAR_FIRST, 1, car_line);
-        add_map_sub(app, PAGE_VI_CAR, 1, vi_car);
-        add_map_sub(app, PAGE_VI_CAR_FIRST, 1, vi_car_line);
-        add_map_sub(app, PAGE_ONL, 1, onl);
-        add_map_sub(app, PAGE_ONL_FIRST, 1, onl_line);
         sh_clog("key handlers: addHandlerWithMap");
         return;
     }
@@ -849,10 +801,6 @@ static void key_handlers(bmw::PluginApp* app) {
     h.stub = &onDarkParcel; app->addHandler(PAGE_DARK, 1, h); app->addHandler(PAGE_DARK_FIRST, 1, h);
     h.stub = &onCarParcel; app->addHandler(PAGE_CAR, 1, h);
     h.stub = &onCarLineParcel; app->addHandler(PAGE_CAR_FIRST, 1, h);
-    h.stub = &onViCarParcel; app->addHandler(PAGE_VI_CAR, 1, h);
-    h.stub = &onViCarLineParcel; app->addHandler(PAGE_VI_CAR_FIRST, 1, h);
-    h.stub = &onOnlParcel; app->addHandler(PAGE_ONL, 1, h);
-    h.stub = &onOnlLineParcel; app->addHandler(PAGE_ONL_FIRST, 1, h);
     sh_clog_val("key handlers: Parcel (no addHandlerWithMap), readers found", g_parcel_u8 && g_parcel_avail);
 }
 
@@ -1054,16 +1002,10 @@ static void* ao_thread(void*) {
         int off = sh_file_exists(CPL_AUTO_OFF);
         int st = crash ? 3 : off ? 2 : sh_ao_lib_failed ? 5 : 0;
         early_usb_seen();
-        /* onlinelog.on / provauto.on: libcicplay at boot all the same (it watches online services; CarPlay stays off) */
-        int online = off && (sh_file_exists(CPL_ONLINELOG_ON) || sh_file_exists(CPL_PROVAUTO_ON));
         /* Not only once io-usb is up: loading takes about 2 s while the CIC starts, and is done by then. Its loop waits
            for io-usb. */
-        if (!crash && (!off || online) && !sh_ao_lib_failed) {
-            if (load_hmi(0)) {
-                sh_clog(online ? "auto-open off: libcicplay loaded for online services (onlinelog.on / provauto.on)"
-                               : "auto-open: libcicplay loaded");
-                break;
-            }
+        if (!crash && !off && !sh_ao_lib_failed) {
+            if (load_hmi(0)) { sh_clog("auto-open: libcicplay loaded"); break; }
             sh_ao_lib_failed = 1;
             sh_clog("auto-open: libcicplay not usable");
             st = 5;
@@ -1098,10 +1040,6 @@ extern "C" void* cpl_create(bmw::IDispatcher& dispatcher, const char* name,
     sh_add(app, ACTION_DARK_FIRST + DARK_ALWAYS, &onDarkAlways);
     sh_add(app, ACTION_CAR_PAGE, &onCarPage);
     sh_add(app, ACTION_CAR_LINE, &onCarLine);
-    sh_add(app, ACTION_VI_LINE, &onCarLine);
-    sh_add(app, ACTION_VI_ONLINE, &onViOnline);
-    sh_add(app, ACTION_ONL_LINE, &onCarLine);
-    sh_add(app, ACTION_ONL_SEND, &onOnlSend);
     key_handlers(app);
     ptt_stock_capture(dlopen(0, 2));
     location_init(app);

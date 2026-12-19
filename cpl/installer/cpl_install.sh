@@ -334,32 +334,10 @@ cpl_info() {
         ls -lR "$PLUG"
         echo "== hbdebug"
         ls -l /mnt/hbdebug /mnt/hbdebug/aap /mnt/hbdebug/cpl
-        echo "== /dev/eeprom (names only)"
-        ls -lR /dev/eeprom
+        echo "== eeprom"
+        ls -l /dev/eeprom/Coding /dev/eeprom/Coding/Cod_Master /dev/eeprom/Coding/Cod_Backup /dev/eeprom/Logistic_L6
     } >"$I" 2>&1
     echo "CICINFO_WRITTEN"
-}
-
-# The head unit's coding, read only: the files of /dev/eeprom/Coding/Cod_Master copied to the stick's CODING folder,
-# to be decoded on a PC (they are this car's own: keep them private). The signature (/dev/eeprom/Coding/Signature) is
-# left out. Nothing is written to the head unit.
-cpl_coding() {
-    C=/dev/eeprom/Coding/Cod_Master
-    [ -d "$C" ] || {
-        echo "CODING_NOT_FOUND $C"
-        return 0
-    }
-    mkdir -p "$USB/CODING" || {
-        echo "CODING_DIR_FAIL"
-        return 0
-    }
-    for F in "$C"/*; do
-        [ -e "$F" ] || continue
-        [ -d "$F" ] && continue
-        B=${F##*/}
-        cp "$F" "$USB/CODING/$B" && echo "CODING_COPIED $B" || echo "CODING_COPY_FAILED $B"
-    done
-    flush
 }
 
 cpl_install || {
@@ -368,5 +346,4 @@ cpl_install || {
 }
 prog "95 READING CIC INFO"
 cpl_info
-cpl_coding
 flush

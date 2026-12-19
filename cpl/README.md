@@ -161,44 +161,6 @@ location, emergency or remote functions, no commands or requests), the same way:
 …`), changes at most every 3 s and 40 times per page open, and 30 s after opening which signals had a value and why
 the rest did not. It is for finding which other readings this car sends; the page itself shows the same lines.
 
-## Vehicle Info entry and online services
-
-**Car data** also has an entry of its own in BMW's **Vehicle Info** menu, so it isn't reached through the CarPlay page
-alone. It is a second `<pluginApp>` (applicationType `VehicleInformation`) in `CPPlugin.xml`, handled by the same
-CPPlugin.so.
-
-The entry opens the same six lines. Its **Online services** button opens a page with what BMW Online's provisioning and
-the Combox's data link report:
-
-- the provisioning state;
-- the data connection;
-- the network and net availability;
-- what **Update services** did.
-
-The numbers are shown as they come: what they mean is not known yet. The page's **Update services** button sends what
-HmiMain's own "Update services" button sends (COnlineServicesStatusController::onServicesRefresh: CProvisioningControl
-with 0). It goes through HmiMain's own code, which is checked first. 1121A only; on any other HmiMain, or when the
-online services proxy is not connected, the line says "not possible here".
-
-With logging on, `plugin.log` gets:
-
-- each signal's bytes from +112, as hex and text, at the page's opening and at each change: `online: provisioning
-  state = 03 00 ... |....| (12 s after page open)`;
-- the proxies connecting or not, with which check failed;
-- each Update services, and HmiMain's answer to it.
-
-The vehicle profile (it may hold the chassis number), the portal access data and the modem's status are never read.
-
-**Switches.**
-- `onlinelog.on` logs the same for 10 minutes after each wake. The library loads at boot for it even with
-  `autostart.off`, but CarPlay stays off. It is for comparing a just-provisioned start with one after the car has
-  slept.
-- `provauto.on` also sends Update services once per wake, 60 s after the online services proxy connects.
-
-**Coding backup.** At every stick insert, the installer copies the files of `/dev/eeprom/Coding/Cod_Master` to the
-stick's `CODING/` folder. It also lists `/dev/eeprom` (names only) in `CICINFO.TXT`. This is read only, and the coding
-signature is left out. The files are this car's own: keep them private.
-
 ## Languages
 
 The CarPlay page follows the language set on the CIC: the button labels, the settings line under them and the status
