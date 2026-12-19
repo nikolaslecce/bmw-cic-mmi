@@ -275,7 +275,8 @@
 /* Test switch: with keeppic.on, another audio source picked in the CIC (RADIO, ...) while CarPlay plays no longer ends
  * CarPlay's display: the player goes on with its picture hidden while the CIC shows its own screens and shown again on
  * the CarPlay page, over the other source's sound; the phone's media is paused. MEDIA on the CarPlay page asks for
- * 0x80 again (CarPlay's sound back) and resumes the media. Read at each display start. */
+ * 0x80 again (CarPlay's sound back) and resumes the media. Read at each display start; the CarPlay page's
+ * "Radio with CarPlay" button writes or removes it (and it takes effect at once). */
 #define CPL_KEEPPIC_ON CPL_DIR "/keeppic.on"
 
 /* Native 1280x480 route, the only CarPlay video route: the phone is offered

@@ -18,6 +18,11 @@
 #define CPL_MSG_BTN_DISCONNECT "Disconnect"
 #define CPL_MSG_BTN_AUTO "Auto-open"
 #define CPL_MSG_BTN_LOGS "Logging"
+/* The Settings button under the settings line opens the Settings page (CPPlugin.xml state 30) with the settings buttons
+ * (the same English as text= in CPPlugin.xml); libcicplay adds ": on" or ": off" (CPL_MSG_SET_ON / _OFF). */
+#define CPL_MSG_BTN_SETTINGS "Settings"
+#define CPL_MSG_BTN_KEEPPIC "Radio with CarPlay"      /* another audio source keeps CarPlay's picture (keeppic.on) */
+#define CPL_MSG_BTN_NAV_OUTSIDE "NAV opens CarPlay"   /* NAV outside CarPlay opens CarPlay Maps (buttons.txt nav_outside) */
 
 /* ---- Connect ---- */
 #define CPL_MSG_UNSUPPORTED_VERSION "Unsupported Version" /* no profile */

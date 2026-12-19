@@ -12,6 +12,9 @@
 #   mfl_tel         Steering-wheel telephone button
 #   mfl_wheel_press Steering-wheel scroll wheel, short push (F-series)
 #   mfl_wheel_hold  Steering-wheel scroll wheel, held 0.7 s or longer (F-series)
+#   nav_outside     iDrive NAV hardkey while a CarPlay session runs but CarPlay is NOT shown (CIC screens, radio...):
+#                   stock (default: BMW navigation), or maps / now_playing / phone / music to open that CarPlay screen
+#                   (the "NAV opens CarPlay" button on the CarPlay page's Settings sets this line to maps or stock)
 #
 # TWO-WAY INPUTS (skip, knob, stock)
 #   mfl_skip        Steering-wheel track skip buttons
@@ -83,3 +86,4 @@ mfl_wheel=skip
 mfl_wheel_press=play_pause
 mfl_wheel_hold=stock
 mfl_wheel_inverted=0
+nav_outside=stock

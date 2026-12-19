@@ -111,17 +111,21 @@ enum {
     ACTION_BACK_MAIN = 303,
     ACTION_CONNECT = 381, ACTION_DISCONNECT = 387, ACTION_LOGS = 304,
     ACTION_AUTO = 389,
-    ACTION_DARK_PAGE = 390, ACTION_DARK_FIRST = 391,   /* 391..394: the modes of dark_mode.h in order */
-    MODEL_DARK_FIRST = 395, MODEL_DARK_LINE = 399,     /* 395..398: those buttons' texts */
-    PAGE_DARK = 30, PAGE_DARK_FIRST = 31, EVENT_DARK = 407,
+    ACTION_SET_KEEPPIC = 390, ACTION_SET_NAV = 391,   /* the settings buttons (on page 30) */
+    ACTION_SETTINGS = 392,   /* the main page's Settings button: page 30 */
+    ACTION_DARK_PAGE = 394, ACTION_DARK_FIRST = 395,   /* Settings' Dark mode button; 395..398: the modes of dark_mode.h in order */
+    MODEL_DARK_FIRST = 450, MODEL_DARK_LINE = 454,     /* 450..453: those buttons' texts; the line under them */
+    PAGE_DARK = 32, PAGE_DARK_FIRST = 33, EVENT_DARK = 408,
     MODEL_STATUS = 382,
     MODEL_SCREEN = 386,
     MODEL_BTN_FIRST = 440,   /* 440..443: button labels, in CPL_W_BTN_* order */
+    MODEL_SET_KEEPPIC = 444, MODEL_SET_NAV = 445,   /* the settings buttons' labels (sent by libcicplay) */
+    MODEL_SETTINGS = 446,   /* the Settings button's label (sent by libcicplay) */
     PAGE_MAIN = 20, PAGE_MAIN_FIRST = 21,
     CP_SCREEN = 410, CP_KEYS = 411,
     CP_EVENT_VISIBLE = 11, CP_PARAM_VISIBLE = 23,
     TUI_EVENT_VIDEOCHANNEL = 6,
-    EVENT_OPEN_CP = 402, EVENT_MAIN = 406,
+    EVENT_OPEN_CP = 402, EVENT_MAIN = 406, EVENT_SETTINGS = 407,
     DATA_LOCATION = 430, DATA_LANGUAGE = 431
 };
 
@@ -309,8 +313,10 @@ static void sh_location_activate(void* app) {
 static const cpl_hmi_ops* sh_hmi = 0;
 typedef void (*HmiLangFn)(int);
 typedef void (*HmiStatusFn)(void*, const char*);
+typedef void (*HmiSettingFn)(void*, int);
 static HmiLangFn sh_hmi_lang = 0;       /* libcicplay's cicplay_hmi_lang (optional export) */
 static HmiStatusFn sh_hmi_status = 0;   /* libcicplay's cicplay_hmi_status (optional export) */
+static HmiSettingFn sh_hmi_setting = 0; /* libcicplay's cicplay_hmi_setting (optional export) */
 static const char* sh_own_status = 0;   /* the shim's last own status text (English) while libcicplay is not loaded */
 /* A status text of the shim's own. With libcicplay loaded it goes through it: translated there (the shim has no room
  * for those texts), and kept there as the newest status line, so a language change cannot bring back an older one. */
@@ -356,7 +362,8 @@ static int load_hmi(void* app) {
 #ifdef CPL_HMI_HOST_TEST
         const cpl_hmi_ops* ops = cicplay_hmi_bind(&host);
         if (ops && ops->version == CPL_HMI_API_VERSION) {
-            sh_hmi_lang = &cicplay_hmi_lang; sh_hmi_status = &cicplay_hmi_status; sh_hmi = ops; ok = 1;
+            sh_hmi_lang = &cicplay_hmi_lang; sh_hmi_status = &cicplay_hmi_status; sh_hmi_setting = &cicplay_hmi_setting;
+            sh_hmi = ops; ok = 1;
         }
 #else
         if (!sh_file_exists(CPL_LIB)) { sh_clog("install: " CPL_LIB " missing"); sh_status(app, CPL_MSG_LIB_MISSING); }
@@ -369,7 +376,8 @@ static int load_hmi(void* app) {
                 if (ops && ops->version == CPL_HMI_API_VERSION) {
                     sh_hmi_lang = (HmiLangFn)dlsym(h, "cicplay_hmi_lang");
                     sh_hmi_status = (HmiStatusFn)dlsym(h, "cicplay_hmi_status");
-                    sh_hmi = ops; ok = 1;   /* last: onLanguage uses the two as soon as it is set */
+                    sh_hmi_setting = (HmiSettingFn)dlsym(h, "cicplay_hmi_setting");
+                    sh_hmi = ops; ok = 1;   /* last: onLanguage uses them as soon as it is set */
                 }
                 else { sh_clog("install: libcicplay's cicplay_hmi_bind missing or another API version"); sh_status(app, CPL_MSG_LIB_INCOMPATIBLE); }
             }
@@ -643,10 +651,18 @@ static void sh_language_request(void* app) {
     g_vd.activate(a, DATA_LANGUAGE, true);
 }
 
+/* The Settings button and page 30's labels: libcicplay sends them translated and with their state; without it, the
+ * bare English. */
+static void sh_settings_pre(void* obj) {
+    sh_ui(obj, MODEL_SETTINGS, CPL_MSG_BTN_SETTINGS);
+    sh_ui(obj, MODEL_SET_KEEPPIC, CPL_MSG_BTN_KEEPPIC);
+    sh_ui(obj, MODEL_SET_NAV, CPL_MSG_BTN_NAV_OUTSIDE);
+}
 static void sh_page_open(void* obj) {
     sh_language_request(obj);
     sh_clog_val("page opened, in language", sh_lang);
     sh_buttons(obj);
+    if (!sh_hmi || !sh_hmi_setting) sh_settings_pre(obj);
     if (sh_hmi) sh_hmi->on_page_open(obj); else sh_status_line_pre(obj);
 }
 static bool onPageFocus(void* obj, const KeyMap&) { sh_page_open(obj); return false; }
@@ -692,6 +708,20 @@ static bool onLogs(void* obj, const bmw::Parcel&) {
     }
     if (sh_hmi) sh_hmi->on_logs(obj, sh_logs);
     else sh_status_line_pre(obj);
+    return true;
+}
+/* The settings buttons: their settings are libcicplay's, so it is loaded as Connect loads it (without starting CarPlay). */
+static void sh_setting(void* obj, int which) {
+    if (load_hmi(obj) && sh_hmi_setting) sh_hmi_setting(obj, which);
+}
+static bool onSetKeeppic(void* obj, const bmw::Parcel&) { sh_setting(obj, 0); return true; }
+static bool onSetNav(void* obj, const bmw::Parcel&) { sh_setting(obj, 1); return true; }
+/* The main page's Settings button: page 30's labels are sent again (which -1: no setting changed), then the page is
+ * opened the way page 410 is (an actionEvent whose hmiAction targets it). Back on the CIC returns to the main page. */
+static bool onSettings(void* obj, const bmw::Parcel&) {
+    if (load_hmi(obj) && sh_hmi_setting) sh_hmi_setting(obj, -1);
+    else sh_settings_pre(obj);
+    sh_trigger_event(obj, EVENT_SETTINGS);
     return true;
 }
 static bool onLocation(void*, const bmw::Parcel& parcel) {
@@ -959,6 +989,9 @@ extern "C" void* cpl_create(bmw::IDispatcher& dispatcher, const char* name,
     sh_add(app, ACTION_DISCONNECT, &onDisconnect);
     sh_add(app, ACTION_AUTO, &onAuto);
     sh_add(app, ACTION_LOGS, &onLogs);
+    sh_add(app, ACTION_SET_KEEPPIC, &onSetKeeppic);
+    sh_add(app, ACTION_SET_NAV, &onSetNav);
+    sh_add(app, ACTION_SETTINGS, &onSettings);
     sh_add(app, ACTION_DARK_PAGE, &onDarkPage);
     sh_add(app, ACTION_DARK_FIRST + DARK_NEVER, &onDarkNever);
     sh_add(app, ACTION_DARK_FIRST + DARK_WITH_LIGHTS, &onDarkLights);
