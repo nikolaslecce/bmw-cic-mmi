@@ -57,7 +57,8 @@
 #   pause        Media Pause
 #   next         Next track
 #   prev         Previous track (most players first restart a song that is already under way)
-#   call         Answer ringing / end active call (even when hidden), else CarPlay Phone
+#   call         Answer ringing / end active call (even when hidden), else CarPlay Phone (from any screen while
+#                a CarPlay session runs: CarPlay comes up; no session or camera view: the stock CIC phone)
 #   call_only    Answer ringing / end active call, else pass through to stock BMW phone
 #   call_accept  Answer call (Telephony Hook Switch)
 #   call_end     End call (Telephony Drop)

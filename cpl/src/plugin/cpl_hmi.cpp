@@ -1731,7 +1731,9 @@ enum { JOB_CONNECT_AUTO = 1, JOB_VOICE = 2 /* only a tick: voice_tick() runs in 
        JOB_CIC_HOME = 4 /* MFL button mapped to cic_home: switch to CIC Main Menu on HMI thread */,
        JOB_PREP = 8 /* the display start's steps that need nothing of the phone, during its handshake (display_prep) */,
        JOB_SRC_APP = 16 /* after the stock RADIO key: read which application HmiMain switched to (src_app_job) */,
-       JOB_SRC_BACK = 32 /* page 410 shown again right after it: that application set again (src_back_job) */ };
+       JOB_SRC_BACK = 32 /* page 410 shown again right after it: that application set again (src_back_job) */,
+       JOB_CALL_OPEN = 64 /* the call button let go outside CarPlay: CarPlay's page (nav_outside_open) */ };
+static void nav_outside_open();
 static int g_hmi_jobs = 0;
 static char g_auto_text[160];
 static AutoPlayer g_auto_player;
@@ -2378,6 +2380,7 @@ static void auto_tick(void* app) {
     if ((jobs & JOB_CIC_HOME) && g_live_disp && !g_cam) tui_go_cic_home("mfl -> CIC Home");
     if (jobs & JOB_SRC_APP) src_app_job();
     if (jobs & JOB_SRC_BACK) src_back_job();
+    if ((jobs & JOB_CALL_OPEN) && !g_live_disp) nav_outside_open();
     NativeBackend b(app); long now = mono_ms();
     /* The worker gave up waiting for this job, but it runs now: perform a normal close (hide, reap, release) with a
        worker again so cicaalive and audio are not left held. */
@@ -4114,7 +4117,8 @@ static void hmi_on_car(void*, int open) {
  * Defaults:
  *   - mfl_voice (CPTTButton1): siri (while CarPlay is shown or voice 0x31 is active; BMW voice otherwise)
  *   - mfl_tel (CTelephoneButton): call (answer/end active CarPlay call even when hidden/camera,
- *     open CarPlay Phone when idle while CarPlay is shown; BMW phone otherwise)
+ *     open CarPlay Phone when idle, from another screen too (CarPlay's page comes up); BMW phone without a session
+ *     or under the camera)
  * Any single-button action from CPLSET/buttons.txt can be assigned to either button (or stock to disable). */
 /* handler: what the hook calls for a message CarPlay does not take: HmiMain's handler (stock), or another plugin's hook
  * that was in the entry (AAPlugin hooks the voice key at its first Connect and keeps it; its hook calls HmiMain's
@@ -4128,6 +4132,7 @@ struct MflBtnState {
     int swallowed;       /* press consumed by CarPlay (also consume release) */
     int held_btn_p1;     /* AP_BUTTON_* + 1 sent down, 0 = none */
     int cic_home_armed;  /* fire CIC Home on release */
+    int outside_armed;   /* CarPlay Phone asked for outside CarPlay: CarPlay's page on release */
     int cic_down;        /* last value the original handler decoded (stock CIC) */
     unsigned long ring_ms;   /* went down while a call rang: let go before CPL_RING_HOLD_MS accepts, later declines */
 };
@@ -4165,6 +4170,11 @@ static int tui_code_ptr(unsigned long a) {
     return a >= 0x08000000UL && a < 0x0a000000UL;
 }
 static int g_tk_appmgr_ready();
+/* The call button idle outside CarPlay (CIC menus, radio, BMW's phone...): CarPlay Phone, its page brought up as NAV's
+ * nav_outside does, while a session runs and no camera view is up. Without a session the BMW phone stays. */
+static int call_outside_ok() {
+    return !g_live_disp && !g_cam && !cam_view() && g_cp_input && g_app && voice_session();
+}
 /* Whether CarPlay takes a steering-wheel button set to act now. */
 static int btn_act_ready(int act) {
     if (act == CPL_ACT_STOCK) return 0;
@@ -4172,7 +4182,7 @@ static int btn_act_ready(int act) {
     if (!g_cp_input) return 0;
     if (act == CPL_ACT_SIRI) return voice_lib() && voice_session() && (g_live_disp || g_v.st != V_IDLE);
     if (!g_cp_busy || !g_cp_busy()) return 0;
-    if (act == CPL_ACT_CALL) return tel_call_state() != CPL_CALL_IDLE || (g_live_disp && !g_cam);
+    if (act == CPL_ACT_CALL) return tel_call_state() != CPL_CALL_IDLE || (g_live_disp && !g_cam) || call_outside_ok();
     if (act == CPL_ACT_CALL_ONLY) return tel_call_state() != CPL_CALL_IDLE;
     if (act == CPL_ACT_CALL_ACCEPT || act == CPL_ACT_CALL_END || act == CPL_ACT_MUTE)
         return tel_call_state() != CPL_CALL_IDLE || (g_live_disp && !g_cam);
@@ -4192,6 +4202,7 @@ static void mfl_btn_release_held(MflBtnState* st, const char* tag, const char* w
     st->swallowed = 0;
     st->held_btn_p1 = 0;
     st->cic_home_armed = 0;
+    st->outside_armed = 0;
     if (!held) return;
     int btn = held - 1;
     int rc = g_cp_input ? g_cp_input(CICPLAY_IN_BUTTON, btn, 0) : -1;
@@ -4233,8 +4244,10 @@ static void btn_press_act(MflBtnState* st, int act, const char* tag) {
             st->ring_ms = (unsigned long)mono_ms() | 1UL;
             clog_btn_action(tag, "call ringing", "down (let go: accept, held: decline)", 0);
         } else if (act == CPL_ACT_CALL) {
+            int out = !g_live_disp;   /* outside CarPlay (call_outside_ok): CarPlay's page comes up on the release */
             int rc = g_cp_input(CICPLAY_IN_REQUEST_UI, CPL_UI_PHONE, 0);
-            clog_btn_action(tag, "phone", "", rc);
+            clog_btn_action(tag, "phone", out ? "outside CarPlay (its page on the release)" : "", rc);
+            st->outside_armed = out;
             if (rc == 0 && st == &g_tel && cpl_call_list_may_start(btn_cfg())) {
                 cpl_call_list_start(&g_cl, mono_ms());
                 clog("call list: on (skip scrolls, call dials)");
@@ -4267,12 +4280,16 @@ static void mfl_btn_up(MflBtnState* st, const char* tag) {
         if (g_cp_input) g_cp_input(CICPLAY_IN_BUTTON, btn, 0);
         clog_btn_action(tag, decline ? "call_decline (held)" : "call_accept", "up", rc);
     }
-    int do_cic_home = st->cic_home_armed;
+    int do_cic_home = st->cic_home_armed, do_open = st->outside_armed;
     mfl_btn_release_held(st, tag, "key up");
+    int here = g_iba_tid != -1 && pthread_self() == g_iba_tid && !g_in_auto_tick;
     if (do_cic_home) {
-        int here = g_iba_tid != -1 && pthread_self() == g_iba_tid && !g_in_auto_tick;
         if (here) tui_go_cic_home("mfl -> CIC Home");
         else if (!hmi_post(JOB_CIC_HOME)) clog("[cpl.buttons.drop] mfl cic_home: executor not woken");
+    }
+    if (do_open) {
+        if (here) nav_outside_open();
+        else if (!hmi_post(JOB_CALL_OPEN)) clog("[cpl.buttons.drop] call outside CarPlay: executor not woken");
     }
 }
 static int mfl_btn_hook(MflBtnState* st, int btn_id, const char* tag, const char* cic_tag, void* self, void* msg) {
