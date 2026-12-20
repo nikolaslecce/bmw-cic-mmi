@@ -94,16 +94,18 @@ the bar where it stopped, beside the status line's reason, until the next connec
 ## Settings page
 
 **Settings**, under the settings line on the CarPlay page, opens a page of its own (BACK returns to the CarPlay page).
-Its first two buttons show a setting and turn it over when pressed; the third opens the Dark mode page (below):
+Its first three buttons show a setting and turn it over when pressed; the fourth opens the Dark mode page (below):
 
 - **Radio with CarPlay** (`CPLSET/keeppic.on`): another audio source picked in the CIC (RADIO, ...) while CarPlay
   plays no longer closes CarPlay. Its picture stays (hidden while the CIC shows its own screens) over the other
   source's sound and the phone's media is paused; MEDIA on the CarPlay page brings CarPlay's sound back.
 - **NAV opens CarPlay** (`nav_outside` in `CPLSET/buttons.txt`, `maps` or `stock`): see below.
+- **CIC messages** (`CPLSET/popups.on`): the CIC's popups over a full-screen CarPlay, from the next time CarPlay is
+  shown: see [CIC messages over CarPlay](#cic-messages-over-carplay).
 - **Dark mode**: see [Dark mode](#dark-mode).
 
-They write the same files the stick sets, so a stick install sets both again from the stick: put `keeppic.on` in
-`CPLSET/` and `nav_outside=maps` in `buttons.txt` to keep them on.
+They write the same files the stick sets, so a stick install sets them again from the stick: put `keeppic.on` and
+`popups.on` in `CPLSET/` and `nav_outside=maps` in `buttons.txt` to keep them on.
 
 ## Button remapping (`CPLSET/buttons.txt`)
 

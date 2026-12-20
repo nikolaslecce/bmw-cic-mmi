@@ -111,7 +111,7 @@ enum {
     ACTION_BACK_MAIN = 303,
     ACTION_CONNECT = 381, ACTION_DISCONNECT = 387, ACTION_LOGS = 304,
     ACTION_AUTO = 389,
-    ACTION_SET_KEEPPIC = 390, ACTION_SET_NAV = 391,   /* the settings buttons (on page 30) */
+    ACTION_SET_KEEPPIC = 390, ACTION_SET_NAV = 391, ACTION_SET_POPUPS = 417,   /* the settings buttons (on page 30) */
     ACTION_SETTINGS = 392,   /* the main page's Settings button: page 30 */
     ACTION_DARK_PAGE = 394, ACTION_DARK_FIRST = 395,   /* Settings' Dark mode button; 395..398: the modes of dark_mode.h in order */
     MODEL_DARK_FIRST = 450, MODEL_DARK_LINE = 454,     /* 450..453: those buttons' texts; the line under them */
@@ -122,7 +122,7 @@ enum {
     MODEL_STATUS = 382,
     MODEL_SCREEN = 386,
     MODEL_BTN_FIRST = 440,   /* 440..443: button labels, in CPL_W_BTN_* order */
-    MODEL_SET_KEEPPIC = 444, MODEL_SET_NAV = 445,   /* the settings buttons' labels (sent by libcicplay) */
+    MODEL_SET_KEEPPIC = 444, MODEL_SET_NAV = 445, MODEL_SET_POPUPS = 447,   /* the settings buttons' labels (sent by libcicplay) */
     MODEL_SETTINGS = 446,   /* the Settings button's label (sent by libcicplay) */
     MODEL_CONN_BAR = 480,   /* the main page's connect bar: a gauge, 0..100 (sent by libcicplay as digits) */
     PAGE_MAIN = 20, PAGE_MAIN_FIRST = 21,
@@ -704,6 +704,7 @@ static void sh_settings_pre(void* obj) {
     sh_ui(obj, MODEL_SETTINGS, CPL_MSG_BTN_SETTINGS);
     sh_ui(obj, MODEL_SET_KEEPPIC, CPL_MSG_BTN_KEEPPIC);
     sh_ui(obj, MODEL_SET_NAV, CPL_MSG_BTN_NAV_OUTSIDE);
+    sh_ui(obj, MODEL_SET_POPUPS, CPL_MSG_BTN_POPUPS);
     sh_ui(obj, MODEL_CAR, CPL_MSG_BTN_CAR);
 }
 static void sh_page_open(void* obj) {
@@ -764,6 +765,7 @@ static void sh_setting(void* obj, int which) {
 }
 static bool onSetKeeppic(void* obj, const bmw::Parcel&) { sh_setting(obj, 0); return true; }
 static bool onSetNav(void* obj, const bmw::Parcel&) { sh_setting(obj, 1); return true; }
+static bool onSetPopups(void* obj, const bmw::Parcel&) { sh_setting(obj, 2); return true; }
 /* The main page's Settings button: page 30's labels are sent again (which -1: no setting changed), then the page is
  * opened the way page 410 is (an actionEvent whose hmiAction targets it). Back on the CIC returns to the main page. */
 static bool onSettings(void* obj, const bmw::Parcel&) {
@@ -1045,6 +1047,7 @@ extern "C" void* cpl_create(bmw::IDispatcher& dispatcher, const char* name,
     sh_add(app, ACTION_LOGS, &onLogs);
     sh_add(app, ACTION_SET_KEEPPIC, &onSetKeeppic);
     sh_add(app, ACTION_SET_NAV, &onSetNav);
+    sh_add(app, ACTION_SET_POPUPS, &onSetPopups);
     sh_add(app, ACTION_SETTINGS, &onSettings);
     sh_add(app, ACTION_DARK_PAGE, &onDarkPage);
     sh_add(app, ACTION_DARK_FIRST + DARK_NEVER, &onDarkNever);

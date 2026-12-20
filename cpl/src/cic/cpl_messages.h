@@ -22,6 +22,7 @@
  * (the same English as text= in CPPlugin.xml); libcicplay adds ": on" or ": off" (CPL_MSG_SET_ON / _OFF). */
 #define CPL_MSG_BTN_SETTINGS "Settings"
 #define CPL_MSG_BTN_KEEPPIC "Radio with CarPlay"      /* another audio source keeps CarPlay's picture (keeppic.on) */
+#define CPL_MSG_BTN_POPUPS "CIC messages"            /* the CIC's popups over a full-screen CarPlay (popups.on) */
 #define CPL_MSG_BTN_NAV_OUTSIDE "NAV opens CarPlay"   /* NAV outside CarPlay opens CarPlay Maps (buttons.txt nav_outside) */
 
 /* ---- Connect ---- */

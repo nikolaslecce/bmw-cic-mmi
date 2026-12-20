@@ -139,7 +139,7 @@ namespace {
 enum {
     MODEL_STATUS = 382,
     MODEL_SCREEN = 386,
-    MODEL_SET_KEEPPIC = 444, MODEL_SET_NAV = 445,   /* the settings buttons' labels */
+    MODEL_SET_KEEPPIC = 444, MODEL_SET_NAV = 445, MODEL_SET_POPUPS = 447,   /* the settings buttons' labels */
     MODEL_SETTINGS = 446,   /* the main page's Settings button's label */
     MODEL_DARK_LINE = 454,  /* the Dark mode page's line under its choices */
     MODEL_CAR = 455,        /* the main page's Car data button's label */
@@ -6063,7 +6063,7 @@ static void hmi_on_disconnect(void* app) {
     if (g_cp_busy && g_cp_busy() && g_cp_input) { g_cp_input(CICPLAY_IN_BYEBYE, 0, 0); clog("Disconnect pressed"); }
     else if (!g_cp_polling) close_retry(app);
 }
-/* ---------------- the Settings page (CPPlugin.xml state 30, buttons 28 and 29; button 25 opens it) ---------------- */
+/* ---------------- the Settings page (CPPlugin.xml state 30, buttons 28, 29 and 61; button 25 opens it) ---------------- */
 /* Each shows its setting ("Radio with CarPlay: on") and turns it over when pressed (cicplay_hmi_setting). They write
    the files a stick sets, so a stick install sets them again from the stick: keeppic.on (switches.list), and the
    nav_outside line of buttons.txt. */
@@ -6086,6 +6086,7 @@ static void settings_labels(void* app) {
     ui(app, MODEL_SETTINGS, b);
     settings_label(app, MODEL_SET_KEEPPIC, CPL_MSG_BTN_KEEPPIC, file_exists(CPL_KEEPPIC_ON));
     settings_label(app, MODEL_SET_NAV, CPL_MSG_BTN_NAV_OUTSIDE, setting_nav_on());
+    settings_label(app, MODEL_SET_POPUPS, CPL_MSG_BTN_POPUPS, file_exists(CPL_POPUPS_ON));
     b[tr_append(b, 0, sizeof b, CPL_MSG_BTN_CAR)] = 0;
     ui(app, MODEL_CAR, b);
 }
@@ -6098,6 +6099,15 @@ static void setting_keeppic() {
     }
     g_keeppic = on;
     clog(on ? "settings: Radio with CarPlay on (keeppic.on)" : "settings: Radio with CarPlay off (keeppic.on removed)");
+}
+/* popups.on: read each time CarPlay is shown (menu_hide, fs_visible, rgb_begin), so it applies from the next time. */
+static void setting_popups() {
+    int on = !file_exists(CPL_POPUPS_ON);
+    if (on ? !touch(CPL_POPUPS_ON, 1) : unlink(CPL_POPUPS_ON) != 0) {
+        clog(on ? "settings: popups.on could not be written" : "settings: popups.on could not be removed");
+        return;
+    }
+    clog(on ? "settings: CIC messages on (popups.on)" : "settings: CIC messages off (popups.on removed)");
 }
 /* buttons.txt's nav_outside line: stock <-> maps (any other screen set on the stick counts as on, and goes to stock).
    The whole file is written to buttons.txt.new and renamed over, so a power cut leaves the old file or the new one. */
@@ -6289,9 +6299,10 @@ extern "C" void cicplay_hmi_status(void* app, const char* en) {
 }
 
 /* A button on the Settings page was pressed: which 0 = "Radio with CarPlay" (button 28), 1 = "NAV opens CarPlay"
- * (button 29); any other (-1: the page is opening) changes nothing. The labels are sent again. HMI thread. */
+ * (button 29), 2 = "CIC messages" (button 61); any other (-1: the page is opening) changes nothing. The labels are sent again. HMI thread. */
 extern "C" void cicplay_hmi_setting(void* app, int which) {
     if (which == 0) setting_keeppic();
     else if (which == 1) setting_nav();
+    else if (which == 2) setting_popups();
     settings_labels(app ? app : g_app);
 }

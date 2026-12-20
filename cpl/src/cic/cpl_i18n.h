@@ -77,6 +77,7 @@ static const struct cpl_tr kCplTr[] = {
     /* the Settings button, and the settings buttons on its page (their ": on" / ": off" is a word of group 1) */
     {CPL_MSG_BTN_SETTINGS, "Einstellungen|Réglages|Impostazioni|Ajustes|Instellingen|Definições|Ustawienia"},
     {CPL_MSG_BTN_KEEPPIC, "Radio mit CarPlay|Radio avec CarPlay|Radio con CarPlay|Radio con CarPlay|Radio met CarPlay|Rádio com CarPlay|Radio z CarPlay"},
+    {CPL_MSG_BTN_POPUPS, "CIC-Meldungen|Messages du CIC|Messaggi del CIC|Mensajes del CIC|CIC-meldingen|Mensagens do CIC|Komunikaty CIC"},
     {CPL_MSG_BTN_NAV_OUTSIDE, "NAV öffnet CarPlay|NAV ouvre CarPlay|NAV apre CarPlay|NAV abre CarPlay|NAV opent CarPlay|NAV abre o CarPlay|NAV otwiera CarPlay"},
     /* the Car data button and the words of its page (the decimal mark is ',' in every language but English) */
     {CPL_MSG_BTN_CAR, "Fahrzeugdaten|Données du véhicule|Dati vettura|Datos del vehículo|Autogegevens|Dados do veículo|Dane pojazdu"},

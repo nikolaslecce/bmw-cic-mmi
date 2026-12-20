@@ -9,6 +9,7 @@
       <raAction id="389" />
       <raAction id="390" />
       <raAction id="391" />
+      <raAction id="417" />
       <raAction id="392" />
       <hmiAction id="393" target="30" />
       <raAction id="394" />
@@ -33,6 +34,7 @@
       <raDataModel id="443" />
       <raDataModel id="444" />
       <raDataModel id="445" />
+      <raDataModel id="447" />
       <raDataModel id="446" />
       <raDataModel id="450" />
       <raDataModel id="451" />
@@ -74,6 +76,7 @@
         <components>
           <button id="28" action="390" text="Radio with CarPlay" model="444" />
           <button id="29" action="391" text="NAV opens CarPlay" model="445" />
+          <button id="61" action="417" text="CIC messages" model="447" />
           <button id="31" action="394" text="Dark mode" />
         </components>
       </hmiState>
