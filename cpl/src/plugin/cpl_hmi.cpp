@@ -4756,9 +4756,11 @@ static void key_send(int which, int v) {
 /* Knob, its push, BACK and the tilts, which HmiMain gives CarPlay's page while it is shown: 1 = done here, 0 = the
  * default (cp_forward_key). stock: nothing is sent, the car has no use for them on this page. */
 static int page_key(unsigned key, int steps, int down) {
-    if (key == 13 || key == 14 || down) call_list_key_stop();
+    if (key != 13 && key != 14 && down) call_list_key_stop();
     if (key == 13 || key == 14) {
         int act = cpl_button_dir_action(btn_cfg(), CPL_BTN_KNOB, key == 14);
+        cpl_call_list_knob(&g_cl, act, mono_ms(), call_list_why_not());   /* a knob step keeps list mode on */
+        call_list_note();
         if (act == CPL_ACT_KNOB_RIGHT || act == CPL_ACT_KNOB_LEFT) {
             g_cp_input(CICPLAY_IN_KNOB, act == CPL_ACT_KNOB_RIGHT ? steps : -steps, 0);
         } else if (act != CPL_ACT_STOCK && btn_act_ready(act)) {
