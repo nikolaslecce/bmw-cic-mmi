@@ -143,6 +143,7 @@ enum {
     MODEL_DARK_LINE = 454,  /* the Dark mode page's line under its choices */
     MODEL_CAR = 455,        /* the main page's Car data button's label */
     MODEL_CAR_FIRST = 456,  /* the Car data page's lines, 456..461 */
+    MODEL_CONN_BAR = 480,   /* the main page's connect bar (a gauge, 0..100; conn_bar.h) */
     EVENT_OPEN_CP = 402, EVENT_MAIN = 406
 };
 #endif /* !CPL_HMI_HOST_TEST */
@@ -622,6 +623,7 @@ static void visible_event(int vis) {
 #include "mfl_roller.h"
 #include "dark_mode.h"
 #include "car_data.h"
+#include "conn_bar.h"
 #include "tui_key_scan.h"
 #include "nav_key_scan.h"
 #include "cpl_buttons.h"
@@ -2822,9 +2824,20 @@ static void aux_ensure() {
 typedef char cpl_notes_fit_in_64[(sizeof(CPL_MSG_NOTE_NO_CAMERA_GUARD) <= 64 && sizeof(CPL_MSG_NOTE_MIC_REFUSED) <= 64 &&
                                   sizeof(CPL_MSG_NOTE_SOUND_LOST) <= 64 && sizeof(CPL_MSG_NOTE_DECODER_NO_START) <= 64 &&
                                   sizeof(CPL_MSG_NOTE_DECODER_FAILED) <= 64) ? 1 : -1];
+/* The main page's connect bar (conn_bar.h): its state and the fill last sent (-1 none). Under g_auto_mtx. */
+static conn_bar g_bar = {CB_NONE, 0, 0};
+static int g_bar_sent = -1;
+static void bar_send(void* app, int fill) {
+    char t[16]; t[put_int(t, 0, fill)] = 0;
+    ui(app, MODEL_CONN_BAR, t);
+}
 static void status_show(void* app, const char* cp) {
     char line[480], v[160];   /* cp (< 160) + " | " + v (< 160) + " | " + two notes (< 64 each) */
-    pthread_mutex_lock(g_auto_mtx); copy_str(v, g_auto_text, sizeof v); pthread_mutex_unlock(g_auto_mtx);
+    pthread_mutex_lock(g_auto_mtx); copy_str(v, g_auto_text, sizeof v);
+    int fill = conn_bar_fill(&g_bar, cp, v), send = fill != g_bar_sent;
+    g_bar_sent = fill;
+    pthread_mutex_unlock(g_auto_mtx);
+    if (send) bar_send(app, fill);
     unsigned n = put_str(line, 0, cp ? cp : "");
     if (v[0] && !str_eq(v, CPL_MSG_PLAYER_STARTED)) { n = put_str(line, n, " | "); n = put_str(line, n, v); }
     const char* note = g_voice_note;
@@ -5903,6 +5916,8 @@ static void hmi_on_logs(void* app, int on) {
 }
 static void hmi_on_page_open(void* app) {
     status_line(app);
+    pthread_mutex_lock(g_auto_mtx); int fill = g_bar_sent; pthread_mutex_unlock(g_auto_mtx);
+    if (fill > 0) bar_send(app, fill);   /* the page shows 0 until told otherwise */
 }
 static void hmi_on_keys(const unsigned* values, unsigned valid) {
     key_event(0, values, valid);

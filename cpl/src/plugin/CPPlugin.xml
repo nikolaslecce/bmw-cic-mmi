@@ -46,6 +46,7 @@
       <raDataModel id="459" />
       <raDataModel id="460" />
       <raDataModel id="461" />
+      <raGaugeModel id="480" modelType="Progress" min="0" max="100" value="0" increment="1" />
       <raDataRequestModel id="430" modelType="vehicle.location" />
       <raDataRequestModel id="431" modelType="mmi.language" />
     </models>
@@ -56,6 +57,9 @@
           <button id="22" action="387" text="Disconnect" model="441" />
           <button id="26" action="389" text="Auto-open" model="442" />
           <button id="24" action="304" text="Logging" model="443" />
+          <gauge id="60" text="" model="480" action="404">
+            <properties><property id="2" value="false" /></properties>
+          </gauge>
           <label id="23" text="" model="382" />
           <label id="27" text="" model="386" />
           <button id="25" action="392" text="Settings" model="446" />

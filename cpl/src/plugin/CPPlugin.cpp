@@ -124,6 +124,7 @@ enum {
     MODEL_BTN_FIRST = 440,   /* 440..443: button labels, in CPL_W_BTN_* order */
     MODEL_SET_KEEPPIC = 444, MODEL_SET_NAV = 445,   /* the settings buttons' labels (sent by libcicplay) */
     MODEL_SETTINGS = 446,   /* the Settings button's label (sent by libcicplay) */
+    MODEL_CONN_BAR = 480,   /* the main page's connect bar: a gauge, 0..100 (sent by libcicplay as digits) */
     PAGE_MAIN = 20, PAGE_MAIN_FIRST = 21,
     CP_SCREEN = 410, CP_KEYS = 411,
     CP_EVENT_VISIBLE = 11, CP_PARAM_VISIBLE = 23,
@@ -210,11 +211,14 @@ static WideCtor sh_wide_ctor = 0;
 static WideDtor sh_wide_dtor = 0;
 static WideUpdate sh_wide_update = 0;
 static int sh_wide_ok = 0;
+typedef void (*IntUpdate)(bmw::PluginApp* app, unsigned model, int value);
+static IntUpdate sh_int_update = 0;   /* updateModel(unsigned, int), for the gauges; looked up, not linked */
 static void sh_wide_init(void* self) {
     sh_wide_ctor = (WideCtor)dlsym(self, "_ZN3bmw11BasicStringItEC1EPKt");
     sh_wide_dtor = (WideDtor)dlsym(self, "_ZN3bmw11BasicStringItED1Ev");
     sh_wide_update = (WideUpdate)dlsym(self, "_ZN3bmw9PluginApp11updateModelEjRKNS_11BasicStringItEE");
     sh_wide_ok = sh_wide_ctor && sh_wide_dtor && sh_wide_update;
+    sh_int_update = (IntUpdate)dlsym(self, "_ZN3bmw9PluginApp11updateModelEji");
 }
 /* UTF-8 -> UTF-16 units (2- and 3-byte sequences; nothing of ours is outside the BMP). A byte that does not start a
  * complete sequence is taken as the Latin-1 character it is. */
@@ -245,6 +249,14 @@ static void sh_ui(void* a, unsigned m, const char* v) {
     if (!a) return;
     bmw::PluginApp* app = static_cast<bmw::PluginApp*>(a);
     if (!v) v = "";
+    if (m == MODEL_CONN_BAR) {   /* a gauge: the number in its digits */
+        int x = 0;
+        for (const char* d = v; *d >= '0' && *d <= '9'; ++d) x = x * 10 + (*d - '0');
+        if (!sh_int_update) return;
+        ShUiGuard g;
+        sh_int_update(app, m, x);
+        return;
+    }
     unsigned short w[400];
     int wide = sh_wide_ok;
     sh_widen(v, w, sizeof w / sizeof w[0]);
@@ -828,6 +840,7 @@ static void location_init(bmw::PluginApp* app) {
         sh_lang_model = 1;
     }
     sh_clog_val("GPS, mmi.language, UTF-16", g_vd.ok * 100 + sh_lang_model * 10 + sh_wide_ok);
+    sh_clog_val("connect bar: gauge update found", sh_int_update != 0);
 }
 
 /* ---------------- HmiMain's voice-key handler, remembered before another plugin hooks it ---------------- */

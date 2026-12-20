@@ -84,6 +84,13 @@ Wireless CarPlay needs a USB Wi-Fi + Bluetooth dongle with the Realtek **RTL8821
 T2UB Nano. Other RTL8821CU Wi-Fi + Bluetooth dongles should work but are untested. Dongles with other Realtek chips
 (RTL8811CU, RTL8812BU, RTL8188 and so on) are not supported.
 
+## Connect bar
+
+The bar above the status line on the CarPlay page fills as a connect goes through its steps (waiting for the iPhone,
+over Wi-Fi Bluetooth and Wi-Fi, connected, verified, setting up, then auto-open's picture steps) and is empty when all
+is good: CarPlay running, stopped, or a session that ended after it ran. A connect that fails before CarPlay ran keeps
+the bar where it stopped, beside the status line's reason, until the next connect starts.
+
 ## Settings page
 
 **Settings**, under the settings line on the CarPlay page, opens a page of its own (BACK returns to the CarPlay page).
