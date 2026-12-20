@@ -25,6 +25,7 @@
  * assignment shares the source's buffer when refs >= 0 and copies it when refs < 0. Every string handed to HmiMain
  * here is built with refs = -1 in our own static buffer: HmiMain copies it and never keeps or frees ours. */
 #include "cpl_meta_hmi.h"
+#include "cpl_meta_text.h"
 #include "cpl_meta.h"
 
 /* A namespace of its own: cpl_hmi.cpp includes this file after its anonymous namespace, whose names (kExecVptr...)
@@ -674,7 +675,7 @@ unsigned cpl_meta_utf16(const char* s, unsigned short* out, unsigned cap) {
         out[n++] = (unsigned short)cp;
     }
     out[n] = 0;
-    return n;
+    return cpl_meta_tidy16(out, n);   /* line breaks, tabs, control bytes, runs of spaces: one space, trimmed */
 }
 
 /* ---------------- start / stop ---------------- */
