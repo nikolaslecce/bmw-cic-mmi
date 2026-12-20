@@ -629,6 +629,7 @@ static void visible_event(int vis) {
 #include "dark_mode.h"
 #include "car_data.h"
 #include "conn_bar.h"
+#include "trac_calib.h"
 #include "tui_key_scan.h"
 #include "hk_scan.h"
 #include "cpl_buttons.h"
@@ -4032,7 +4033,9 @@ static void cardata_install(void* self) {
  * RL RR, units not known: the survey's 403 at ~25 mph), attached, told and asked as the survey does. A bar is 50 when
  * both wheels of its axle turn alike; it goes toward 0 when the left one is faster and toward 100 when the right one
  * is, all the way at a 30 % difference; 50 while both are under TRAC_MIN. The bars' values go out as digits
- * (CPPlugin's sh_ui sends them as numbers), their texts (raw speeds) at most once a second. Once a second while a
+ * (CPPlugin's sh_ui sends them as numbers), their texts ("Front 3% slip": the axle's
+ * wheels apart as a % of the faster one, "--" while either is under TRAC_MIN) at most once a second. The wheel-speed
+ * scale (cm/s per raw, trac_calib.h) is learned from fresh valid GPS while every wheel turns. Once a second while a
  * wheel turns (every 10 s otherwise): the speeds, the bars, CSteeringWheelAngle's and CAccelerationVehicle's bytes and
  * the GPS speed (CPos_Position, CGPS_RawData), to learn the order and the units. Only HmiMain's own requests. */
 enum { MODEL_TRAC_BAR = 462, MODEL_TRAC_TEXT = 464, TRAC_MIN = 30, TRAC_TEXT_MS = 1000, TRAC_LOG_MS = 1000,
@@ -4044,11 +4047,16 @@ static const TracSig kTracSig[TRAC_SIG_N] = {
     {6344, 0x500, 20, "_ZTVN11CPxyVehicle20CAccelerationVehicleE"}};
 struct TracState { unsigned long vptr; char* told; long ask; unsigned char added, there; };
 static TracState g_trac[TRAC_SIG_N];
+/* The wheel-speed scale learned from GPS (trac_calib.h): kept across page opens, reset when the library loads. */
+static TracCalib g_trac_calib;
+static int g_trac_calib_told = 0;
+enum { TRAC_GPS_FRESH_MS = 2000 };
 static int g_trac_found = 0, g_trac_bar[2] = {-1, -1};
 static long g_trac_text_at = 0, g_trac_log_at = 0;
 static char g_trac_text[2][48];
 static void trac_install(void* self) {
     g_trac_found = 0;
+    tc_reset(&g_trac_calib); g_trac_calib_told = 0;
     for (int i = 0; i < TRAC_SIG_N; ++i) {
         unsigned long* vt = (unsigned long*)dlsym(self, kTracSig[i].vt);
         int ok = vt && vt[5] == g_car_dc[7].at && vt[15] == g_car_dc[4].at;
@@ -4119,12 +4127,28 @@ static void trac_tick(long now) {
     if (w) for (int k = 0; k < 4; ++k) v[k] = trac_u16(w, 126 + 2 * k);
     trac_send_bar(0, w ? trac_bar(v[0], v[1]) : 50);
     trac_send_bar(1, w ? trac_bar(v[2], v[3]) : 50);
+    int pos_ok = 0, raw_ok = 0; short pos_spd = 0, raw_spd = 0; long pos_age = -1, raw_age = -1;
+    if (g_gps_mtx_ready) pthread_mutex_lock(g_gps_mtx);
+    if (g_pos_raw.captured) { pos_ok = g_pos_raw.valid; pos_spd = g_pos_raw.spd; pos_age = now - g_pos_raw.at_ms; }
+    if (g_gps_raw.valid) { raw_ok = 1; raw_spd = g_gps_raw.spd; raw_age = now - g_gps_raw.at_ms; }
+    if (g_gps_mtx_ready) pthread_mutex_unlock(g_gps_mtx);
+    /* Learn the scale while GPS is valid and fresh and every wheel turns (tc_feed checks the speed). */
+    if (w && v[0] && v[1] && v[2] && v[3]) {
+        int fresh = pos_ok && pos_age >= 0 && pos_age <= TRAC_GPS_FRESH_MS;
+        tc_feed(&g_trac_calib, v[0] + v[1] + v[2] + v[3], pos_spd, fresh);
+        if (tc_ready(&g_trac_calib) && !g_trac_calib_told) {
+            g_trac_calib_told = 1;
+            char b[80]; unsigned n = put_str(b, 0, "traction: wheel scale learned ");
+            n = put_int(b, n, (int)g_trac_calib.scale); n = put_str(b, n, "/1000 (cm/s per raw)"); b[n] = 0; clog(b);
+        }
+    }
     if (!g_trac_text_at || now - g_trac_text_at >= TRAC_TEXT_MS) {
         g_trac_text_at = now ? now : 1;
         for (int k = 0; k < 2; ++k) {
             char t[48]; unsigned n = put_str(t, 0, k ? "Rear " : "Front ");
-            if (w) { n = put_int(t, n, (int)v[2 * k]); n = put_str(t, n, " \xC2\xB7 "); n = put_int(t, n, (int)v[2 * k + 1]); }
-            else n = put_str(t, n, "--");
+            if (w && v[2 * k] >= TC_SLIP_MIN && v[2 * k + 1] >= TC_SLIP_MIN) {
+                n = put_int(t, n, (int)tc_slip_pct(v[2 * k], v[2 * k + 1])); n = put_str(t, n, "% slip");
+            } else n = put_str(t, n, "--");
             t[n] = 0; trac_send_text(k, t);
         }
     }
@@ -4133,11 +4157,6 @@ static void trac_tick(long now) {
     int moving = v[0] || v[1] || v[2] || v[3];
     if (!g_logs || (g_trac_log_at && now - g_trac_log_at < (moving ? TRAC_LOG_MS : TRAC_LOG_IDLE_MS))) return;
     g_trac_log_at = now ? now : 1;
-    int pos_ok = 0, raw_ok = 0; short pos_spd = 0, raw_spd = 0; long pos_age = -1, raw_age = -1;
-    if (g_gps_mtx_ready) pthread_mutex_lock(g_gps_mtx);
-    if (g_pos_raw.captured) { pos_ok = g_pos_raw.valid; pos_spd = g_pos_raw.spd; pos_age = now - g_pos_raw.at_ms; }
-    if (g_gps_raw.valid) { raw_ok = 1; raw_spd = g_gps_raw.spd; raw_age = now - g_gps_raw.at_ms; }
-    if (g_gps_mtx_ready) pthread_mutex_unlock(g_gps_mtx);
     char b[300]; unsigned n = put_str(b, 0, "traction: wheels");
     if (w) for (int k = 0; k < 4; ++k) { b[n++] = ' '; n = put_int(b, n, (int)v[k]); }
     else n = put_str(b, n, " --");
@@ -4148,6 +4167,8 @@ static void trac_tick(long now) {
     n = put_str(b, n, " age "); n = put_int(b, n, (int)pos_age);
     n = put_str(b, n, " raw "); n = put_int(b, n, raw_spd); n = put_str(b, n, " cm/s valid "); n = put_int(b, n, raw_ok);
     n = put_str(b, n, " age "); n = put_int(b, n, (int)raw_age);
+    n = put_str(b, n, " scale "); n = put_int(b, n, (int)g_trac_calib.scale); n = put_str(b, n, "/1000 n ");
+    n = put_int(b, n, (int)g_trac_calib.count);
     b[n] = 0; clog(b);
 }
 static void cardata_tick(long now) {
