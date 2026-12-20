@@ -1167,6 +1167,10 @@ void cicplay_rgb_screen_wait(int waiting, int back)
  * disables gf 6 in layermanager). */
 unsigned long cicplay_l1_hmi_shows(void) { return l1_hmi_shows(); }
 
+/* Before cicplay_l1_take: the plugin's list with its menu layer over L1 stays while L1 is ours (cid; 0 off, as after
+ * cicplay_l1_release): HmiMain's lists without cid 28 are not shown then (l1_layer.h l1_keep_list). */
+void cicplay_l1_keep_list(int cid) { l1_keep_list(cid); }
+
 void cicplay_rgb_stop(void)
 {
     if (!R.lock_ok)

@@ -127,6 +127,7 @@ int cicplay_l1_take(void);
 void cicplay_l1_release(const char*);
 void cicplay_l1_assert(const char*);
 unsigned long cicplay_l1_hmi_shows(void);
+void cicplay_l1_keep_list(int);
 int cicplay_l1_arm(int (*)(int));
 int cicplay_l1_auto_end(void);
 int cicplay_take_request_ui(void);
@@ -336,6 +337,7 @@ static fn_int g_cp_l1_state = 0, g_cp_l1_take = 0;
 static fn_vstr g_cp_l1_release = 0, g_cp_l1_assert = 0;
 typedef unsigned long (*fn_ulong)();
 static fn_ulong g_cp_l1_hmi_shows = 0;   /* optional: HmiMain's show lists so far; menu_hold re-shows only after one */
+static fn_void1 g_cp_l1_keep_list = 0;   /* optional: popups.on, HmiMain's lists kept off while the picture is up */
 typedef int (*fn_arm)(int (*)(int));
 static fn_arm g_cp_l1_arm = 0;           /* optional, with the next: the first picture without our next job (l1_auto) */
 static fn_int g_cp_l1_auto_end = 0;
@@ -437,6 +439,7 @@ static int load_lib(void* app) {
                 g_cp_l1_release = (fn_vstr)dlsym(h, "cicplay_l1_release");
                 g_cp_l1_assert = (fn_vstr)dlsym(h, "cicplay_l1_assert");
                 g_cp_l1_hmi_shows = (fn_ulong)dlsym(h, "cicplay_l1_hmi_shows");
+                g_cp_l1_keep_list = (fn_void1)dlsym(h, "cicplay_l1_keep_list");
                 g_cp_l1_arm = (fn_arm)dlsym(h, "cicplay_l1_arm");
                 g_cp_l1_auto_end = (fn_int)dlsym(h, "cicplay_l1_auto_end");
                 if (!(g_cp_l1_arm && g_cp_l1_auto_end)) { g_cp_l1_arm = 0; g_cp_l1_auto_end = 0; }
@@ -493,6 +496,7 @@ static void hmi_bind_cicplay() {
     g_cp_l1_release = &cicplay_l1_release;
     g_cp_l1_assert = &cicplay_l1_assert;
     g_cp_l1_hmi_shows = &cicplay_l1_hmi_shows;
+    g_cp_l1_keep_list = &cicplay_l1_keep_list;
     g_cp_l1_arm = &cicplay_l1_arm;
     g_cp_l1_auto_end = &cicplay_l1_auto_end;
     g_cp_take_request_ui = &cicplay_take_request_ui;
@@ -1452,6 +1456,8 @@ static int rgb_show() {
     if (l1 == CPL_L1ST_OFF || l1 == CPL_L1ST_BLOCKED || *(unsigned long*)iba_a(0x091fda28UL) != 0) return 1;
     if (menu_hide() != 0) return 0;
     g_rgb_shown = 1; g_session_shown = 1;
+    /* popups.on: each of HmiMain's lists while the picture is up garbled it for a frame or two; ours stays instead */
+    if (g_cp_l1_keep_list) g_cp_l1_keep_list(g_hmi_alpha ? 256 : 0);
     int rc = g_cp_l1_take();
     clog_val("L1: take (0 taken: capture unbound, picture on L1; 1 later by libcicplay; -1 failed -> display stops)", rc);
     /* the take hands libcicplay's checks on if an earlier session (without popups.on) armed them; they would put {29} back */
