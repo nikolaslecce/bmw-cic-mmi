@@ -2831,6 +2831,14 @@ static void bar_send(void* app, int fill) {
     char t[16]; t[put_int(t, 0, fill)] = 0;
     ui(app, MODEL_CONN_BAR, t);
 }
+/* A status the plugin shows itself (Connect's first text, before the poll thread's first status_show): the bar too. */
+static void bar_status(void* app, const char* text) {
+    pthread_mutex_lock(g_auto_mtx);
+    int fill = conn_bar_fill(&g_bar, text, ""), send = fill != g_bar_sent;
+    g_bar_sent = fill;
+    pthread_mutex_unlock(g_auto_mtx);
+    if (send) bar_send(app, fill);
+}
 static void status_show(void* app, const char* cp) {
     char line[480], v[160];   /* cp (< 160) + " | " + v (< 160) + " | " + two notes (< 64 each) */
     pthread_mutex_lock(g_auto_mtx); copy_str(v, g_auto_text, sizeof v);
@@ -3004,6 +3012,7 @@ static int do_connect(void* app, int automatic) {
         return 0;
     }
     ui(app, MODEL_STATUS, automatic ? CPL_MSG_CONNECT_AUTO : CPL_MSG_CONNECT_USB);
+    bar_status(app, automatic ? CPL_MSG_CONNECT_AUTO : CPL_MSG_CONNECT_USB);
     clog(automatic ? "auto-open: Connect" : "Connect pressed");
     return 1;
 }
