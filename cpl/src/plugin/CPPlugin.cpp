@@ -122,6 +122,10 @@ enum {
     /* traction test (spike): the Car data page's two bars (components 46 Front, 47 Rear), their values 462/463 (0..100,
        sent by libcicplay as digits, out as numbers), their texts 464/465; the Rear bar's knob turn (raAction 405) */
     PAGE_TRAC_FIRST = 46, MODEL_TRAC_FIRST = 462, ACTION_TRAC_TURN = 405,
+    /* parking-view test (spike): the Car data page's button (raAction 412), the page (52, event 414) with its status
+       line 54 (model 471), its buttons Next pattern (55, raAction 415) and Next status (59, raAction 416) */
+    ACTION_PDC_PAGE = 412, ACTION_PDC_PATTERN = 415, ACTION_PDC_STATUS = 416,
+    PAGE_PDC = 52, PAGE_PDC_FIRST = 54, EVENT_PDC = 414,
     MODEL_STATUS = 382,
     MODEL_SCREEN = 386,
     MODEL_BTN_FIRST = 440,   /* 440..443: button labels, in CPL_W_BTN_* order */
@@ -651,6 +655,21 @@ static bool onCarPage(void* obj, const bmw::Parcel&) {
     return true;
 }
 static bool onCarLine(void*, const bmw::Parcel&) { return true; }
+/* The parking-view test page: libcicplay armed first (its swap makes the page's gauge BMW's PDC top view), then the
+ * page opened; its focus and its two buttons go to libcicplay. */
+static bool onPdcPage(void* obj, const bmw::Parcel&) {
+    if (load_hmi(obj)) sh_hmi->on_pdc(obj, CPL_PDC_ARM);
+    sh_trigger_event(obj, EVENT_PDC);
+    return true;
+}
+static bool onPdcPattern(void* obj, const bmw::Parcel&) { if (sh_hmi) sh_hmi->on_pdc(obj, CPL_PDC_PATTERN); return true; }
+static bool onPdcStatus(void* obj, const bmw::Parcel&) { if (sh_hmi) sh_hmi->on_pdc(obj, CPL_PDC_STATUS); return true; }
+static void sh_pdc_focus(void* obj, int gained) {
+    if (sh_logs) sh_clog_val("parking view page focus, gained (-1 not known)", gained);
+    if (sh_hmi && gained >= 0) sh_hmi->on_pdc(obj, gained ? CPL_PDC_SHOWN : CPL_PDC_HIDDEN);
+}
+static bool onPdcFocus(void* obj, const KeyMap& map) { sh_pdc_focus(obj, map_focus(&map)); return false; }
+static bool onPdcParcel(void* obj, const bmw::Parcel& p) { sh_pdc_focus(obj, parcel_focus(p)); return false; }
 /* traction test: the Rear bar's knob turns and the bars' focus, logged (the first 20 of each kind per load) */
 static int sh_trac_turns = 0, sh_trac_focus = 0;
 static bool onTracTurn(void*, const bmw::Parcel&) {
@@ -815,6 +834,7 @@ static void key_handlers(bmw::PluginApp* app) {
         KeyHandler keys = {app, &onKeys}, focus = {app, &onFocus}, vis = {app, &onVisible}, page = {app, &onPageFocus}, dark = {app, &onDarkFocus};
         KeyHandler car = {app, &onCarFocus}, car_line = {app, &onCarLineFocus};
         KeyHandler trac_f = {app, &onTracFrontFocus}, trac_r = {app, &onTracRearFocus};
+        KeyHandler pdc = {app, &onPdcFocus};
         add_map(app, CP_KEYS, keys);
         add_map_sub(app, CP_SCREEN, 1, focus);
         add_map_sub(app, CP_SCREEN, CP_EVENT_VISIBLE, vis);
@@ -826,6 +846,8 @@ static void key_handlers(bmw::PluginApp* app) {
         add_map_sub(app, PAGE_CAR_FIRST, 1, car_line);
         add_map_sub(app, PAGE_TRAC_FIRST, 1, trac_f);
         add_map_sub(app, PAGE_TRAC_FIRST + 1, 1, trac_r);
+        add_map_sub(app, PAGE_PDC, 1, pdc);
+        add_map_sub(app, PAGE_PDC_FIRST, 1, pdc);
         sh_clog("key handlers: addHandlerWithMap");
         return;
     }
@@ -839,6 +861,7 @@ static void key_handlers(bmw::PluginApp* app) {
     h.stub = &onCarLineParcel; app->addHandler(PAGE_CAR_FIRST, 1, h);
     h.stub = &onTracFrontParcel; app->addHandler(PAGE_TRAC_FIRST, 1, h);
     h.stub = &onTracRearParcel; app->addHandler(PAGE_TRAC_FIRST + 1, 1, h);
+    h.stub = &onPdcParcel; app->addHandler(PAGE_PDC, 1, h); app->addHandler(PAGE_PDC_FIRST, 1, h);
     sh_clog_val("key handlers: Parcel (no addHandlerWithMap), readers found", g_parcel_u8 && g_parcel_avail);
 }
 
@@ -1081,6 +1104,9 @@ extern "C" void* cpl_create(bmw::IDispatcher& dispatcher, const char* name,
     sh_add(app, ACTION_CAR_PAGE, &onCarPage);
     sh_add(app, ACTION_CAR_LINE, &onCarLine);
     sh_add(app, ACTION_TRAC_TURN, &onTracTurn);
+    sh_add(app, ACTION_PDC_PAGE, &onPdcPage);
+    sh_add(app, ACTION_PDC_PATTERN, &onPdcPattern);
+    sh_add(app, ACTION_PDC_STATUS, &onPdcStatus);
     key_handlers(app);
     ptt_stock_capture(dlopen(0, 2));
     location_init(app);

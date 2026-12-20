@@ -287,6 +287,12 @@
  * show list, above L1, instead of alpha 0 and the list {CPL_L1_CID_NONE}, so HmiMain's popups show over CarPlay; page
  * 410 is put in TUI full screen meanwhile (cpl_hmi.cpp, fs_request). Read when CarPlay is shown. */
 #define CPL_POPUPS_ON CPL_DIR "/popups.on"
+/* Test switch: with oilprobe.on (and logs.on), libcicplay puts a logger in front of HmiMain's oil-level graphic's
+ * property setter when it loads (plugin.log "oil probe:", oil_probe.h). Read once per boot. */
+#define CPL_OILPROBE_ON CPL_DIR "/oilprobe.on"
+/* Test switch: with pdctest.on, libcicplay lets the Car data page's "Parking view test" page show BMW's PDC top view
+ * (pdc_view.h: one creation of the BigNumber gauge's widget swapped). Read once per load. */
+#define CPL_PDCTEST_ON CPL_DIR "/pdctest.on"
 
 /* Native 1280x480 route, the only CarPlay video route: the phone is offered
  * 1280x480 (one 1280x480 view area, CPL_WIDE_MM_W x CPL_WIDE_MM_H), and the DSP writes YCbCr 4:2:2 into surfaces of our own on

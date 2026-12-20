@@ -629,7 +629,8 @@ static void visible_event(int vis) {
 #include "dark_mode.h"
 #include "car_data.h"
 #include "conn_bar.h"
-#include "trac_calib.h"
+#include "gforce.h"
+#include "pdc_view.h"
 #include "drive_stats.h"
 #include "tui_key_scan.h"
 #include "hk_scan.h"
@@ -670,6 +671,9 @@ static void dark_tick(long);
 static void stats_tick(long);
 static void cardata_tick(long);
 static volatile int g_car_open = 0;                        /* the Car data page is open: the worker keeps ticking */
+static int g_pdcv_open = 0;                                /* the parking-view test page is shown (pdc_view.h) */
+static int g_car_page_on = 0;                              /* the Car data page itself is shown (its focus) */
+static void pdcv_tick(long now);
 static int auto_is_shutdown();
 static void auto_fail_control(const char*);
 static const char* volatile g_iba_msg = "";
@@ -4031,17 +4035,15 @@ static void cardata_install(void* self) {
         n = put_int(b, n, found); n = put_str(b, n, " of "); n = put_int(b, n, CAR_SIG_N); n = put_str(b, n, ")"); b[n] = 0; clog(b);
     }
 }
-/* ---- traction test (spike, throwaway): the Car data page's two bars (CPPlugin.xml gauges 46 Front, 47 Rear) ----
- * Every worker tick (~250 ms) while the page is open: Vehicle.CWheelSpeed's four u16 at +126.. (order taken as FL FR
- * RL RR, units not known: the survey's 403 at ~25 mph), attached, told and asked as the survey does. A bar is 50 when
- * both wheels of its axle turn alike; it goes toward 0 when the left one is faster and toward 100 when the right one
- * is, all the way at a 30 % difference; 50 while both are under TRAC_MIN. The bars' values go out as digits
- * (CPPlugin's sh_ui sends them as numbers), their texts ("Front 3% slip": the axle's
- * wheels apart as a % of the faster one, "--" while either is under TRAC_MIN) at most once a second. The wheel-speed
- * scale (cm/s per raw, trac_calib.h) is learned from fresh valid GPS while every wheel turns. Once a second while a
- * wheel turns (every 10 s otherwise): the speeds, the bars, CSteeringWheelAngle's and CAccelerationVehicle's bytes and
- * the GPS speed (CPos_Position, CGPS_RawData), to learn the order and the units. Only HmiMain's own requests. */
-enum { MODEL_TRAC_BAR = 462, MODEL_TRAC_TEXT = 464, TRAC_MIN = 30, TRAC_TEXT_MS = 1000, TRAC_LOG_MS = 1000,
+/* ---- g-force bars: the Car data page's two bars (CPPlugin.xml gauges 46 sideways, 47 brake / accel) ----
+ * Every worker tick (~250 ms) while the page is open: Vehicle.CAccelerationVehicle's two 12-bit values (gforce.h:
+ * longitudinal at +126, lateral at +128) give the bars (50 at 0 g, the ends at 0.5 g); their texts (the rows above the
+ * bars: "Sideways 0.12 g, pushed right", "Braking 0.25 g") at most twice a second. The bars' values go out as digits
+ * (CPPlugin's sh_ui sends them as numbers). Vehicle.CWheelSpeed's four u16 at +126.. (1/16 km/h each) give the speed
+ * the timers use (g_ws, speed_now). The signals are attached, told and asked as the survey does. Once a second while
+ * a wheel turns (every 10 s otherwise): the speeds, the bars, CSteeringWheelAngle's and CAccelerationVehicle's bytes and
+ * the GPS speed (CPos_Position, CGPS_RawData), to check the units. Only HmiMain's own requests. */
+enum { MODEL_TRAC_BAR = 462, MODEL_TRAC_TEXT = 464, TRAC_TEXT_MS = 500, TRAC_LOG_MS = 1000,
        TRAC_LOG_IDLE_MS = 10000, TRAC_ASK_MS = 3000, TRAC_ASK_RARE_MS = 30000, TRAC_SIG_N = 3 };
 struct TracSig { unsigned short at, fn; unsigned char bytes; const char* vt; };
 static const TracSig kTracSig[TRAC_SIG_N] = {
@@ -4050,16 +4052,18 @@ static const TracSig kTracSig[TRAC_SIG_N] = {
     {6344, 0x500, 20, "_ZTVN11CPxyVehicle20CAccelerationVehicleE"}};
 struct TracState { unsigned long vptr; char* told; long ask; unsigned char added, there; };
 static TracState g_trac[TRAC_SIG_N];
-/* The wheel-speed scale learned from GPS (trac_calib.h): kept across page opens, reset when the library loads. */
-static TracCalib g_trac_calib;
-static int g_trac_calib_told = 0;
-enum { TRAC_GPS_FRESH_MS = 2000 };
+/* The wheels' mean speed (cm/s) and when it was read (HMI thread only: trac_tick writes, speed_now reads). */
+enum { WS_FRESH_MS = 1000 };
+static int g_ws_ok = 0;
+static long g_ws_at = 0;
+static unsigned long g_ws_cms = 0;
+static int g_gf_lat = 0, g_gf_lon = 0;                    /* the last g-force values (0.025 m/s2 units), for pdcv_tick */
 static int g_trac_found = 0, g_trac_bar[2] = {-1, -1};
 static long g_trac_text_at = 0, g_trac_log_at = 0;
 static char g_trac_text[2][48];
 static void trac_install(void* self) {
     g_trac_found = 0;
-    tc_reset(&g_trac_calib); g_trac_calib_told = 0;
+    g_ws_ok = 0;
     for (int i = 0; i < TRAC_SIG_N; ++i) {
         unsigned long* vt = (unsigned long*)dlsym(self, kTracSig[i].vt);
         int ok = vt && vt[5] == g_car_dc[7].at && vt[15] == g_car_dc[4].at;
@@ -4096,14 +4100,6 @@ static unsigned trac_u16(const char* sig, unsigned off) {
     const unsigned char* b = (const unsigned char*)sig + off;
     return b[0] | (unsigned)b[1] << 8;
 }
-/* 50 alike; toward 0 when l is faster, 100 when r is; the end at a 30 % difference (|l-r| / mean = 0.3). */
-static int trac_bar(unsigned l, unsigned r) {
-    if (l < TRAC_MIN && r < TRAC_MIN) return 50;
-    unsigned d = l > r ? l - r : r - l;
-    unsigned long q = car_udiv((unsigned long)d * 1000UL, (unsigned long)(l + r) * 3UL);
-    if (q > 50) q = 50;
-    return l > r ? 50 - (int)q : 50 + (int)q;
-}
 static void trac_send_bar(int k, int v) {
     if (v == g_trac_bar[k] || !g_host.ui) return;
     g_trac_bar[k] = v;
@@ -4128,35 +4124,28 @@ static void trac_tick(long now) {
     char* w = trac_sig(0, p, now);
     unsigned v[4] = {0, 0, 0, 0};
     if (w) for (int k = 0; k < 4; ++k) v[k] = trac_u16(w, 126 + 2 * k);
-    trac_send_bar(0, w ? trac_bar(v[0], v[1]) : 50);
-    trac_send_bar(1, w ? trac_bar(v[2], v[3]) : 50);
+    if (w) { g_ws_cms = ws_cms(ws_avg4(v[0], v[1], v[2], v[3])); g_ws_at = now ? now : 1; g_ws_ok = 1; }
+    char* ac = trac_sig(2, p, now);
+    int lon = 0, lat = 0;
+    if (ac) {
+        const unsigned char* a = (const unsigned char*)ac;
+        lon = gf_s12(a[126], a[127]); lat = gf_s12(a[128], a[129]);
+    }
+    g_gf_lat = lat; g_gf_lon = lon;
+    trac_send_bar(0, ac ? gf_bar(lat) : 50);
+    trac_send_bar(1, ac ? gf_bar(lon) : 50);
     int pos_ok = 0, raw_ok = 0; short pos_spd = 0, raw_spd = 0; long pos_age = -1, raw_age = -1;
     if (g_gps_mtx_ready) pthread_mutex_lock(g_gps_mtx);
     if (g_pos_raw.captured) { pos_ok = g_pos_raw.valid; pos_spd = g_pos_raw.spd; pos_age = now - g_pos_raw.at_ms; }
     if (g_gps_raw.valid) { raw_ok = 1; raw_spd = g_gps_raw.spd; raw_age = now - g_gps_raw.at_ms; }
     if (g_gps_mtx_ready) pthread_mutex_unlock(g_gps_mtx);
-    /* Learn the scale while GPS is valid and fresh and every wheel turns (tc_feed checks the speed). */
-    if (w && v[0] && v[1] && v[2] && v[3]) {
-        int fresh = pos_ok && pos_age >= 0 && pos_age <= TRAC_GPS_FRESH_MS;
-        tc_feed(&g_trac_calib, v[0] + v[1] + v[2] + v[3], pos_spd, fresh);
-        if (tc_ready(&g_trac_calib) && !g_trac_calib_told) {
-            g_trac_calib_told = 1;
-            char b[80]; unsigned n = put_str(b, 0, "traction: wheel scale learned ");
-            n = put_int(b, n, (int)g_trac_calib.scale); n = put_str(b, n, "/1000 (cm/s per raw)"); b[n] = 0; clog(b);
-        }
-    }
     if (!g_trac_text_at || now - g_trac_text_at >= TRAC_TEXT_MS) {
         g_trac_text_at = now ? now : 1;
-        for (int k = 0; k < 2; ++k) {
-            char t[48]; unsigned n = put_str(t, 0, k ? "Rear " : "Front ");
-            if (w && v[2 * k] >= TC_SLIP_MIN && v[2 * k + 1] >= TC_SLIP_MIN) {
-                n = put_int(t, n, (int)tc_slip_pct(v[2 * k], v[2 * k + 1])); n = put_str(t, n, "% slip");
-            } else n = put_str(t, n, "--");
-            t[n] = 0; trac_send_text(k, t);
-        }
+        char t[48];
+        gf_text(t, sizeof t, GF_SIDE, lat, ac != 0); trac_send_text(0, t);
+        gf_text(t, sizeof t, GF_LONG, lon, ac != 0); trac_send_text(1, t);
     }
     char* st = trac_sig(1, p, now);
-    char* ac = trac_sig(2, p, now);
     int moving = v[0] || v[1] || v[2] || v[3];
     if (!g_logs || (g_trac_log_at && now - g_trac_log_at < (moving ? TRAC_LOG_MS : TRAC_LOG_IDLE_MS))) return;
     g_trac_log_at = now ? now : 1;
@@ -4170,8 +4159,8 @@ static void trac_tick(long now) {
     n = put_str(b, n, " age "); n = put_int(b, n, (int)pos_age);
     n = put_str(b, n, " raw "); n = put_int(b, n, raw_spd); n = put_str(b, n, " cm/s valid "); n = put_int(b, n, raw_ok);
     n = put_str(b, n, " age "); n = put_int(b, n, (int)raw_age);
-    n = put_str(b, n, " scale "); n = put_int(b, n, (int)g_trac_calib.scale); n = put_str(b, n, "/1000 n ");
-    n = put_int(b, n, (int)g_trac_calib.count);
+    n = put_str(b, n, " wheels "); n = put_int(b, n, (int)(w ? g_ws_cms : 0)); n = put_str(b, n, " cm/s g lat ");
+    n = put_int(b, n, lat); n = put_str(b, n, " lon "); n = put_int(b, n, lon);
     b[n] = 0; clog(b);
 }
 /* Drive stats (drive_stats.h): the top GPS speed (CPos_Position) and the time moving since the plugin started, fed
@@ -4189,11 +4178,17 @@ static volatile int g_stats_resend = 0;                   /* the page opened: se
 enum { MODEL_BRAKE = 469 };
 static BrakeTest g_brake = {0, 0, 0, 0, 0, 0, -1, -1, -1};
 static char g_brake_text[48];
+/* The speed the timers and stats use: the wheels' (gforce.h, read by trac_tick while the Car data page is open, fresh
+ * within WS_FRESH_MS), else the GPS position's (CarPlay's hook: only while a session has run). */
+static void speed_now(long now, int* valid, int* spd, long* at) {
+    if (g_ws_ok && g_ws_at && now - g_ws_at <= WS_FRESH_MS) { *valid = 1; *spd = (int)g_ws_cms; *at = g_ws_at; return; }
+    if (g_gps_mtx_ready) pthread_mutex_lock(g_gps_mtx);
+    if (g_pos_raw.captured) { *valid = g_pos_raw.valid; *spd = g_pos_raw.spd; *at = g_pos_raw.at_ms; }
+    if (g_gps_mtx_ready) pthread_mutex_unlock(g_gps_mtx);
+}
 static void stats_tick(long now) {
     int valid = 0, spd = 0; long at = 0;
-    if (g_gps_mtx_ready) pthread_mutex_lock(g_gps_mtx);
-    if (g_pos_raw.captured) { valid = g_pos_raw.valid; spd = g_pos_raw.spd; at = g_pos_raw.at_ms; }
-    if (g_gps_mtx_ready) pthread_mutex_unlock(g_gps_mtx);
+    speed_now(now, &valid, &spd, &at);
     if (!valid) { ds_feed(&g_stats, now, 0, 0); bt_feed(&g_brake, now, 0, 0); }
     else if (at != g_stats_at) { g_stats_at = at; ds_feed(&g_stats, now, spd, 1); bt_feed(&g_brake, at, spd, 1); }
     if (g_stats_resend) { g_stats_resend = 0; g_stats_text[0] = 0; g_stats_text_at = 0; g_brake_text[0] = 0; }
@@ -4237,9 +4232,7 @@ static void launch_reset() {
 static void launch_tick(long now) {
     if (!g_launch_init) launch_reset();
     int valid = 0, spd = 0; long at = 0;
-    if (g_gps_mtx_ready) pthread_mutex_lock(g_gps_mtx);
-    if (g_pos_raw.captured) { valid = g_pos_raw.valid; spd = g_pos_raw.spd; at = g_pos_raw.at_ms; }
-    if (g_gps_mtx_ready) pthread_mutex_unlock(g_gps_mtx);
+    speed_now(now, &valid, &spd, &at);
     if (!valid || !at || now - at > LAUNCH_STALE_MS) lt_feed(&g_launch, now, 0, 0);
     else if (at != g_launch_fix) { g_launch_fix = at; lt_feed(&g_launch, at, spd < 0 ? 0 : spd, 1); }
     long ms = lt_done(&g_launch);
@@ -4254,9 +4247,7 @@ static void launch_tick(long now) {
 static void qm_tick(long now) {
     if (!g_launch_init) launch_reset();
     int valid = 0, spd = 0; long at = 0;
-    if (g_gps_mtx_ready) pthread_mutex_lock(g_gps_mtx);
-    if (g_pos_raw.captured) { valid = g_pos_raw.valid; spd = g_pos_raw.spd; at = g_pos_raw.at_ms; }
-    if (g_gps_mtx_ready) pthread_mutex_unlock(g_gps_mtx);
+    speed_now(now, &valid, &spd, &at);
     if (!valid || !at || now - at > LAUNCH_STALE_MS) qm_feed(&g_qm, now, 0, 0);
     else if (at != g_qm_fix) { g_qm_fix = at; qm_feed(&g_qm, at, spd < 0 ? 0 : spd, 1); }
     long ms = qm_done(&g_qm);
@@ -4272,6 +4263,7 @@ static void qm_tick(long now) {
 }
 static void cardata_tick(long now) {
     if (g_car_open && g_car_ok) trac_tick(now);
+    if (g_pdcv_open) pdcv_tick(now);
     if (g_car_open) { launch_tick(now); qm_tick(now); }
     if (!g_car_open || !g_car_ok || (g_car_read && now - g_car_read < CAR_READ_MS)) return;
     g_car_read = now ? now : 1;
@@ -4367,11 +4359,13 @@ static void cardata_restore() { car_set_open(0); }
  * the HMI thread or with the ProcUnit CPPlugin captured at cpl_create, iba_capture_pu (g_iba_marshal_ok). */
 static void hmi_on_car(void*, int open) {
     if (!open) {
-        if (!g_car_open) return;
+        g_car_page_on = 0;
+        if (!g_car_open || g_pdcv_open) return;   /* the parking-view test page, opened from this one, keeps it reading */
         car_set_open(0);
         clog("car data: page closed");
         return;
     }
+    g_car_page_on = 1;
     if (g_car_open) return;
     if (!g_car_installed) cardata_install(dlopen(0, 2));
     for (int r = 0; r < CAR_ALL; ++r) { g_car_v.have[r] = 0; g_car_quiet[r] = 0; }
@@ -4397,6 +4391,137 @@ static void hmi_on_car(void*, int open) {
         n = put_int(b, n, CAR_SURVEY_N); n = put_str(b, n, " signals recognised"); b[n] = 0; clog(b);
     }
     if (!auto_request(0)) clog("car data: the worker did not start, nothing read");
+}
+
+/* ---- parking-view test page (pdctest.on, spike): BMW's PDC top view on a plugin page (pdc_view.h) ----
+ * At the library's load the edit label factory's create entry (HmiMain data) is pointed at pdcv_create, after
+ * pdcv_guard's checks. pdcv_create makes the edit label as before, except for one creation within PDCV_ARM_MS of the
+ * Car data page's "Parking view test" button (hmi_on_pdc CPL_PDC_ARM, right before CPPlugin opens the page): that
+ * one is a PDC top view, the page's BigNumber gauge's widget. Every creation is logged (the first PDCV_LOG_N), with
+ * its caller, to learn when HmiMain builds a plugin page. While the page is shown (its focus events): its status line
+ * (model 471), the view's window made PDCV_HEIGHT tall (once), the status set and the pattern's 12 sensor values sent
+ * to the view (HMI thread: the worker's tick), each only when it changed; nothing once the view's vptr is not the
+ * view's (a page HmiMain took down). */
+enum { MODEL_PDCV_TEXT = 471, PDCV_ARM_MS = 5000, PDCV_LOG_N = 30 };
+typedef void* (*PdcvCreate)(void*);
+typedef int (*PdcvSet)(void*, unsigned, long);
+typedef void (*PdcvGetRect)(void*, int*);
+typedef void (*PdcvSetRect)(void*, const int*, int);
+static int g_pdcv_on = 0, g_pdcv_budget = 0, g_pdcv_calls = 0;
+static long g_pdcv_armed_until = 0;
+static char* g_pdcv_obj = 0;
+static int g_pdcv_grown = 0, g_pdcv_pat = PDCV_PAT_GFORCE, g_pdcv_status = 0, g_pdcv_status_sent = 0, g_pdcv_vals_sent = 0;
+static long g_pdcv_pat_at = 0;
+static unsigned char g_pdcv_last[PDCV_N];
+static char g_pdcv_text[96];
+static void* pdcv_create(void* factory) {
+    long now = mono_ms();
+    int swap = g_pdcv_budget > 0 && now - g_pdcv_armed_until <= 0;
+    void* r;
+    if (swap) {
+        g_pdcv_budget = 0;
+        r = ((PdcvCreate)PDCV_PDC_CREATE)(factory);
+        if (r) { g_pdcv_obj = (char*)r - PDCV_WIN_OFF; g_pdcv_grown = 0; g_pdcv_status_sent = 0; g_pdcv_vals_sent = 0; }
+    } else r = ((PdcvCreate)PDCV_FREEEDIT_CREATE)(factory);
+    if (g_logs && g_pdcv_calls < PDCV_LOG_N) {
+        ++g_pdcv_calls;
+        char b[160]; unsigned n = put_str(b, 0, "parking view: edit label creation "); n = put_int(b, n, g_pdcv_calls);
+        n = put_str(b, n, swap ? " -> PDC top view " : " -> edit label "); n = put_hex(b, n, (unsigned long)r);
+        n = put_str(b, n, " (caller "); n = put_hex(b, n, (unsigned long)__builtin_return_address(0));
+        n = put_str(b, n, g_pdcv_budget || now - g_pdcv_armed_until <= 0 ? ", armed)" : ")"); b[n] = 0; clog(b);
+    }
+    return r;
+}
+static void pdcv_install(void* self) {
+    if (g_pdcv_on || !file_exists(CPL_PDCTEST_ON)) return;
+    unsigned long fvt = self ? (unsigned long)dlsym(self, PDCV_FVT_SYM) : 0;
+    unsigned long pvt = self ? (unsigned long)dlsym(self, PDCV_PDC_VT_SYM) : 0;
+    unsigned long* slot = (unsigned long*)PDCV_SLOT_ADDR(fvt);
+    const unsigned long* code[5];
+    for (int i = 0; i < 5; ++i) code[i] = (const unsigned long*)kPdcvCodeAt[i];
+    int why = !fvt || !pvt ? PDCV_NO_SYMBOL : fvt != PDCV_FVT || pvt != PDCV_PDC_VT ? PDCV_OTHER_BUILD
+            : pdcv_guard(fvt, pvt, *slot, (const unsigned long*)pvt, code);
+    char b[160]; unsigned n;
+    if (why == PDCV_OK) {
+        *slot = (unsigned long)&pdcv_create;
+        g_pdcv_on = 1;
+        n = put_str(b, 0, "parking view: swap in (entry "); n = put_hex(b, n, (unsigned long)slot);
+        n = put_str(b, n, " now "); n = put_hex(b, n, *slot); n = put_str(b, n, ")");
+    } else {
+        n = put_str(b, 0, "parking view: no swap, why "); n = put_int(b, n, why);
+        n = put_str(b, n, " (1 no symbol, 2 other build, 3 entry changed, 4 view table, 5.. code differs), factory table ");
+        n = put_hex(b, n, fvt);
+    }
+    b[n] = 0; clog(b);
+}
+static void pdcv_send_text(long now) {
+    char* o = g_pdcv_obj;
+    int live = o && *(unsigned long*)o == PDCV_PDC_VT + PDCV_PDC_VPTR_OFF;
+    unsigned step = (unsigned)car_udiv((unsigned long)(now - g_pdcv_pat_at), 1000UL);
+    char t[96]; pdcv_text(t, sizeof t, g_pdcv_pat, step, g_pdcv_status, live);
+    if (str_eq(t, g_pdcv_text) || !g_host.ui) return;
+    copy_str(g_pdcv_text, t, sizeof g_pdcv_text);
+    g_host.ui(g_app, MODEL_PDCV_TEXT, t);
+}
+static void pdcv_log_rect(const char* what, const int* r) {
+    if (!g_logs) return;
+    char b[120]; unsigned n = put_str(b, 0, "parking view: window "); n = put_str(b, n, what);
+    for (int k = 0; k < 4; ++k) { b[n++] = ' '; n = put_int(b, n, r[k]); }
+    b[n] = 0; clog(b);
+}
+static void pdcv_tick(long now) {
+    pdcv_send_text(now);
+    char* o = g_pdcv_obj;
+    if (!o || *(unsigned long*)o != PDCV_PDC_VT + PDCV_PDC_VPTR_OFF) return;
+    void* win = o + PDCV_WIN_OFF;
+    if (!g_pdcv_grown) {
+        g_pdcv_grown = 1;
+        int r[4] = {0, 0, 0, 0};
+        ((PdcvGetRect)PDCV_WIN_GET)(win, r);
+        pdcv_log_rect("as laid out (x y w h)", r);
+        if (pdcv_grow(r, PDCV_HEIGHT)) {
+            ((PdcvSetRect)PDCV_WIN_SET)(win, r, 1);
+            ((PdcvGetRect)PDCV_WIN_GET)(win, r);
+            pdcv_log_rect("made taller", r);
+        }
+    }
+    PdcvSet set = (PdcvSet)PDCV_PDC_SET;
+    if (!g_pdcv_status_sent) {
+        g_pdcv_status_sent = 1; g_pdcv_vals_sent = 0;
+        for (int k = 0; k < 4; ++k) set(o, kPdcvStatusId[k], kPdcvStatus[g_pdcv_status][k]);
+        if (g_logs) { char b[96]; pdcv_text(b, sizeof b, g_pdcv_pat, 0, g_pdcv_status, 1); car_log("parking view: ", b, ""); }
+    }
+    unsigned step = (unsigned)car_udiv((unsigned long)(now - g_pdcv_pat_at), 1000UL);
+    unsigned char v[PDCV_N];
+    pdcv_values(g_pdcv_pat, step, g_gf_lat, g_gf_lon, v);
+    for (int i = 0; i < PDCV_N; ++i)
+        if (!g_pdcv_vals_sent || v[i] != g_pdcv_last[i]) { set(o, PDCV_FIRST_ID + i, v[i]); g_pdcv_last[i] = v[i]; }
+    g_pdcv_vals_sent = 1;
+}
+/* CPPlugin's parking-view test page (HMI thread): its button (arm, then CPPlugin opens it), its focus, its two
+ * buttons (the next pattern, the next status set). */
+static void hmi_on_pdc(void*, int what) {
+    long now = mono_ms();
+    if (what == CPL_PDC_ARM) {
+        if (g_pdcv_on) { g_pdcv_budget = 1; g_pdcv_armed_until = now + PDCV_ARM_MS; }
+        clog(g_pdcv_on ? "parking view: armed for the page's gauge" : "parking view: page asked for, no swap in");
+    } else if (what == CPL_PDC_SHOWN) {
+        if (g_pdcv_open) return;
+        g_pdcv_open = 1; g_pdcv_pat_at = now; g_pdcv_status_sent = 0; g_pdcv_text[0] = 0;
+        clog(g_pdcv_obj ? "parking view: page shown, PDC top view made" : "parking view: page shown, no PDC top view");
+        if (!g_car_open) { car_set_open(1); auto_request(0); }   /* the worker ticks (pdcv_tick) even with no car data */
+    } else if (what == CPL_PDC_HIDDEN) {
+        if (!g_pdcv_open) return;
+        g_pdcv_open = 0;
+        if (!g_car_page_on) car_set_open(0);   /* back on the Car data page: it keeps reading */
+        clog("parking view: page hidden");
+    } else if (what == CPL_PDC_PATTERN) {
+        if (++g_pdcv_pat >= PDCV_PATS) g_pdcv_pat = 0;
+        g_pdcv_pat_at = now; g_pdcv_vals_sent = 0;
+    } else if (what == CPL_PDC_STATUS) {
+        if (++g_pdcv_status >= PDCV_STATUS_N) g_pdcv_status = 0;
+        g_pdcv_status_sent = 0;
+    }
 }
 
 /* ---- steering-wheel single-button hooks (CPTTButton1 + CTelephoneButton) ----
@@ -6517,7 +6642,8 @@ static const cpl_hmi_ops kHmiOps = {
     &hmi_on_visible,
     &hmi_on_location,
     &hmi_ao_loop,
-    &hmi_destroy
+    &hmi_destroy,
+    &hmi_on_pdc
 };
 #ifndef CPL_HMI_HOST_TEST
 } /* anonymous namespace */
@@ -6543,6 +6669,50 @@ static void meta_hmi_bind() {
     h.audio_ours = &meta_audio_ours;
     cpl_meta_hmi_start(&h);
 }
+
+/* ---- oil probe (oilprobe.on): what Vehicle Check sends HmiMain's oil-level graphic (oil_probe.h) ---- */
+#include "oil_probe.h"
+typedef int (*OilpSetter)(void*, unsigned, long, long);
+static struct OilpLog g_oilp_log;
+static int g_oilp_armed = 0;
+/* In the entry of the graphic's IPeerWindow sub-vtable: win is that sub-object (the graphic + 4). Logs, then runs
+ * HmiMain's setter itself (not the thunk: it needs HmiMain's r12). Thread: whichever HmiMain calls it on. */
+static int oilp_setter(void* win, unsigned id, long v, long r7) {
+    if (g_logs && oilp_note(&g_oilp_log, id, v)) {
+        char b[160]; unsigned n = put_str(b, 0, "oil probe: graphic ");
+        n = put_hex(b, n, (unsigned long)win - OILP_THUNK_ADJ);
+        n = put_str(b, n, " property "); n = put_int(b, n, (int)id); n = put_str(b, n, " = "); n = put_int(b, n, (int)v);
+        n = put_str(b, n, " (caller "); n = put_hex(b, n, (unsigned long)__builtin_return_address(0));
+        n = put_str(b, n, ", call "); n = put_int(b, n, (int)g_oilp_log.calls); n = put_str(b, n, ")"); b[n] = 0; clog(b);
+    }
+    return ((OilpSetter)OILP_REAL)((char*)win - OILP_THUNK_ADJ, id, v, r7);
+}
+/* Once, when libcicplay binds, with oilprobe.on and logs.on: only when the vtable, the entry and both code starts are
+ * this HmiMain's (B1107-501-1121A); nothing is read past the vtable check on another build. Never undone: libcicplay
+ * is not unloaded. Also logs whether HmiMain's plugin rules (CRuleMaster) were loaded by then. */
+static void oilp_install(void* self) {
+    if (g_oilp_armed || !g_logs || !file_exists(CPL_OILPROBE_ON)) return;
+    g_oilp_armed = 1;
+    oilp_reset(&g_oilp_log);
+    unsigned long vt = self ? (unsigned long)dlsym(self, OILP_VTABLE_SYM) : 0;
+    unsigned long* slot = (unsigned long*)OILP_SLOT_ADDR(vt);
+    int why = !vt ? OILP_NO_VTABLE : vt != OILP_VTABLE ? OILP_OTHER_BUILD
+            : oilp_guard(vt, *slot, (const unsigned long*)OILP_THUNK, (const unsigned long*)OILP_REAL);
+    char b[160]; unsigned n;
+    if (why == OILP_OK) {
+        *slot = (unsigned long)&oilp_setter;
+        n = put_str(b, 0, "oil probe: armed (entry "); n = put_hex(b, n, (unsigned long)slot);
+        n = put_str(b, n, " now "); n = put_hex(b, n, *slot); n = put_str(b, n, ")");
+    } else {
+        n = put_str(b, 0, "oil probe: not armed, why "); n = put_int(b, n, why);
+        n = put_str(b, n, " (1 no vtable, 2 other build, 3 entry changed, 4/5 code differs), vtable "); n = put_hex(b, n, vt);
+        if (vt == OILP_VTABLE) { n = put_str(b, n, " entry "); n = put_hex(b, n, *slot); }
+    }
+    b[n] = 0; clog(b);
+    const unsigned long* rm = self ? (const unsigned long*)dlsym(self, "_ZN11CRuleMaster11m_pInstanceE") : 0;
+    n = put_str(b, 0, "oil probe: plugin rules instance "); n = put_hex(b, n, rm ? *rm : 0UL);
+    n = put_str(b, n, rm ? "" : " (symbol missing)"); b[n] = 0; clog(b);
+}
 #endif
 
 extern "C" const cpl_hmi_ops* cicplay_hmi_bind(const cpl_hmi_host* host) {
@@ -6560,6 +6730,8 @@ extern "C" const cpl_hmi_ops* cicplay_hmi_bind(const cpl_hmi_host* host) {
     meta_hmi_bind();
     /* without popups.on nothing of HmiMain's is patched */
     if (!g_fs.looked && file_exists(CPL_POPUPS_ON)) fs_lookup();
+    oilp_install(dlopen(0, 2));
+    pdcv_install(dlopen(0, 2));
 #else
     if (!g_iba_marshal_ok) iba_capture_pu();
 #endif

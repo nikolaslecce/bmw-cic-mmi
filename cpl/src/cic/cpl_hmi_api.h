@@ -14,7 +14,7 @@
 extern "C" {
 #endif
 
-#define CPL_HMI_API_VERSION 3
+#define CPL_HMI_API_VERSION 4
 
 /* Callbacks provided by CPPlugin.so (NOR flash) to libcicplay.so's HMI module. */
 typedef struct cpl_hmi_host {
@@ -45,7 +45,12 @@ typedef struct cpl_hmi_ops {
     void (*on_location)(const char *text);
     void (*ao_loop)(volatile int *quit_flag);
     void (*destroy)(void);
+    void (*on_pdc)(void *app, int what);  /* the parking-view test page (pdc_view.h): one of CPL_PDC_* */
 } cpl_hmi_ops;
+
+/* on_pdc's what: the Car data page's button pressed (before the page opens), the page shown / hidden (focus), its
+ * "Next pattern" and "Next status" buttons. */
+enum { CPL_PDC_ARM = 1, CPL_PDC_SHOWN = 2, CPL_PDC_HIDDEN = 3, CPL_PDC_PATTERN = 4, CPL_PDC_STATUS = 5 };
 
 /* Exported by libcicplay.so: binds the HMI module to CPPlugin.so's host callbacks.
  * Returns NULL if host is NULL or host->version != CPL_HMI_API_VERSION. */

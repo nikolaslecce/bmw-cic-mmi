@@ -22,6 +22,10 @@
       <hmiAction id="401" target="39" />
       <raAction id="404" />
       <raAction id="405" />
+      <raAction id="412" />
+      <hmiAction id="413" target="52" />
+      <raAction id="415" />
+      <raAction id="416" />
       <raAction id="304" />
       <hmiAction id="403" target="410" />
       <raAction id="411" />
@@ -58,6 +62,8 @@
       <raDataModel id="465" />
       <raDataModel id="466" />
       <raDataModel id="468" />
+      <raGaugeModel id="470" modelType="BigNumber" min="0" max="100" value="0" increment="1" />
+      <raDataModel id="471" />
       <raDataRequestModel id="430" modelType="vehicle.location" />
       <raDataRequestModel id="431" modelType="mmi.language" />
     </models>
@@ -100,10 +106,14 @@
       </hmiState>
       <hmiState id="39" text="Car data">
         <components>
-          <gauge id="46" text="Front" model="462" action="404" textModel="464">
+          <button id="57" action="404" text="--" model="464" />
+          <gauge id="46" text="" model="462" action="404">
             <properties><property id="2" value="false" /></properties>
           </gauge>
-          <gauge id="47" text="Rear" model="463" action="404" changeAction="405" textModel="465" />
+          <button id="58" action="404" text="--" model="465" />
+          <gauge id="47" text="" model="463" action="404">
+            <properties><property id="2" value="false" /></properties>
+          </gauge>
           <button id="48" action="404" text="--" model="466" />
           <button id="50" action="404" text="--" model="468" />
           <button id="40" action="404" text="--" model="456" />
@@ -114,6 +124,15 @@
           <button id="45" action="404" text="--" model="461" />
           <button id="49" action="404" text="--" model="467" />
           <button id="51" action="404" text="--" model="469" />
+          <button id="56" action="412" text="Parking view test" />
+        </components>
+      </hmiState>
+      <hmiState id="52" text="Parking view test">
+        <components>
+          <button id="54" action="404" text="--" model="471" />
+          <button id="55" action="415" text="Next pattern" />
+          <button id="59" action="416" text="Next status" />
+          <gauge id="53" text="" model="470" action="404" />
         </components>
       </hmiState>
     </hmiStates>
@@ -123,6 +142,7 @@
       <actionEvent id="407" action="393" />
       <actionEvent id="408" action="399" />
       <actionEvent id="409" action="401" />
+      <actionEvent id="414" action="413" />
     </events>
   </pluginApp>
 </pluginApps>
