@@ -119,6 +119,9 @@ enum {
     ACTION_CAR_PAGE = 400, ACTION_CAR_LINE = 404,      /* the main page's Car data button; the page's lines (no-op) */
     MODEL_CAR = 455,                                   /* that button's label (sent by libcicplay) */
     PAGE_CAR = 39, PAGE_CAR_FIRST = 40, EVENT_CAR = 409,   /* lines 40..45, their texts models 456..461 (libcicplay) */
+    /* traction test (spike): the Car data page's two bars (components 46 Front, 47 Rear), their values 462/463 (0..100,
+       sent by libcicplay as digits, out as numbers), their texts 464/465; the Rear bar's knob turn (raAction 405) */
+    PAGE_TRAC_FIRST = 46, MODEL_TRAC_FIRST = 462, ACTION_TRAC_TURN = 405,
     MODEL_STATUS = 382,
     MODEL_SCREEN = 386,
     MODEL_BTN_FIRST = 440,   /* 440..443: button labels, in CPL_W_BTN_* order */
@@ -219,6 +222,7 @@ static void sh_wide_init(void* self) {
     sh_wide_update = (WideUpdate)dlsym(self, "_ZN3bmw9PluginApp11updateModelEjRKNS_11BasicStringItEE");
     sh_wide_ok = sh_wide_ctor && sh_wide_dtor && sh_wide_update;
     sh_int_update = (IntUpdate)dlsym(self, "_ZN3bmw9PluginApp11updateModelEji");
+    sh_clog_val("traction: gauge update found", sh_int_update != 0);
 }
 /* UTF-8 -> UTF-16 units (2- and 3-byte sequences; nothing of ours is outside the BMP). A byte that does not start a
  * complete sequence is taken as the Latin-1 character it is. */
@@ -249,7 +253,7 @@ static void sh_ui(void* a, unsigned m, const char* v) {
     if (!a) return;
     bmw::PluginApp* app = static_cast<bmw::PluginApp*>(a);
     if (!v) v = "";
-    if (m == MODEL_CONN_BAR) {   /* a gauge: the number in its digits */
+    if (m == MODEL_CONN_BAR || m == MODEL_TRAC_FIRST || m == MODEL_TRAC_FIRST + 1) {   /* a gauge: the number in its digits */
         int x = 0;
         for (const char* d = v; *d >= '0' && *d <= '9'; ++d) x = x * 10 + (*d - '0');
         if (!sh_int_update) return;
@@ -647,6 +651,21 @@ static bool onCarPage(void* obj, const bmw::Parcel&) {
     return true;
 }
 static bool onCarLine(void*, const bmw::Parcel&) { return true; }
+/* traction test: the Rear bar's knob turns and the bars' focus, logged (the first 20 of each kind per load) */
+static int sh_trac_turns = 0, sh_trac_focus = 0;
+static bool onTracTurn(void*, const bmw::Parcel&) {
+    if (sh_trac_turns < 20) { ++sh_trac_turns; sh_clog_val("traction: rear bar changeAction, count", sh_trac_turns); }
+    return true;
+}
+static void sh_trac_focus_log(int bar, int gained) {
+    if (sh_trac_focus >= 20) return;
+    ++sh_trac_focus;
+    sh_clog_val(bar ? "traction: rear bar focus, gained (-1 not known)" : "traction: front bar focus, gained (-1 not known)", gained);
+}
+static bool onTracFrontFocus(void*, const KeyMap& map) { sh_trac_focus_log(0, map_focus(&map)); return false; }
+static bool onTracRearFocus(void*, const KeyMap& map) { sh_trac_focus_log(1, map_focus(&map)); return false; }
+static bool onTracFrontParcel(void*, const bmw::Parcel& p) { sh_trac_focus_log(0, parcel_focus(p)); return false; }
+static bool onTracRearParcel(void*, const bmw::Parcel& p) { sh_trac_focus_log(1, parcel_focus(p)); return false; }
 
 /* ---------------- mmi.language (RHMI request model 431) ---------------- */
 /* Registered and read like vehicle.location (onLocation). Asked for when the page opens and on Connect (also
@@ -795,6 +814,7 @@ static void key_handlers(bmw::PluginApp* app) {
     if (add_map && add_map_sub) {
         KeyHandler keys = {app, &onKeys}, focus = {app, &onFocus}, vis = {app, &onVisible}, page = {app, &onPageFocus}, dark = {app, &onDarkFocus};
         KeyHandler car = {app, &onCarFocus}, car_line = {app, &onCarLineFocus};
+        KeyHandler trac_f = {app, &onTracFrontFocus}, trac_r = {app, &onTracRearFocus};
         add_map(app, CP_KEYS, keys);
         add_map_sub(app, CP_SCREEN, 1, focus);
         add_map_sub(app, CP_SCREEN, CP_EVENT_VISIBLE, vis);
@@ -804,6 +824,8 @@ static void key_handlers(bmw::PluginApp* app) {
         add_map_sub(app, PAGE_DARK_FIRST, 1, dark);
         add_map_sub(app, PAGE_CAR, 1, car);
         add_map_sub(app, PAGE_CAR_FIRST, 1, car_line);
+        add_map_sub(app, PAGE_TRAC_FIRST, 1, trac_f);
+        add_map_sub(app, PAGE_TRAC_FIRST + 1, 1, trac_r);
         sh_clog("key handlers: addHandlerWithMap");
         return;
     }
@@ -815,6 +837,8 @@ static void key_handlers(bmw::PluginApp* app) {
     h.stub = &onDarkParcel; app->addHandler(PAGE_DARK, 1, h); app->addHandler(PAGE_DARK_FIRST, 1, h);
     h.stub = &onCarParcel; app->addHandler(PAGE_CAR, 1, h);
     h.stub = &onCarLineParcel; app->addHandler(PAGE_CAR_FIRST, 1, h);
+    h.stub = &onTracFrontParcel; app->addHandler(PAGE_TRAC_FIRST, 1, h);
+    h.stub = &onTracRearParcel; app->addHandler(PAGE_TRAC_FIRST + 1, 1, h);
     sh_clog_val("key handlers: Parcel (no addHandlerWithMap), readers found", g_parcel_u8 && g_parcel_avail);
 }
 
@@ -1056,6 +1080,7 @@ extern "C" void* cpl_create(bmw::IDispatcher& dispatcher, const char* name,
     sh_add(app, ACTION_DARK_FIRST + DARK_ALWAYS, &onDarkAlways);
     sh_add(app, ACTION_CAR_PAGE, &onCarPage);
     sh_add(app, ACTION_CAR_LINE, &onCarLine);
+    sh_add(app, ACTION_TRAC_TURN, &onTracTurn);
     key_handlers(app);
     ptt_stock_capture(dlopen(0, 2));
     location_init(app);
