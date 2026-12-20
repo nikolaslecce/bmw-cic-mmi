@@ -630,6 +630,7 @@ static void visible_event(int vis) {
 #include "car_data.h"
 #include "conn_bar.h"
 #include "trac_calib.h"
+#include "drive_stats.h"
 #include "tui_key_scan.h"
 #include "hk_scan.h"
 #include "cpl_buttons.h"
@@ -666,6 +667,7 @@ static const IbaProfile* iba_profile_select() {
 static int auto_busy_control();
 static void auto_tick(void*);
 static void dark_tick(long);
+static void stats_tick(long);
 static void cardata_tick(long);
 static volatile int g_car_open = 0;                        /* the Car data page is open: the worker keeps ticking */
 static int auto_is_shutdown();
@@ -2462,6 +2464,7 @@ static void auto_tick(void* app) {
         prompt_tick(app, now);
         bg_tick(app, b, now);
         dark_tick(now);
+        stats_tick(now);
         cardata_tick(now);
     }
     {   /* player ended: tell the poll thread */
@@ -4171,6 +4174,32 @@ static void trac_tick(long now) {
     n = put_int(b, n, (int)g_trac_calib.count);
     b[n] = 0; clog(b);
 }
+/* Drive stats (drive_stats.h): the top GPS speed (CPos_Position) and the time moving since the plugin started, fed
+ * with each new position the worker sees (any page); the page's last line, in the car's distance unit (mph when not
+ * known), at most once a second while the page is open, only when it changed. */
+enum { MODEL_STATS = 467, STATS_TEXT_MS = 1000 };
+static DriveStats g_stats = {0, 0, 0, 0, 0};
+static long g_stats_at = 0;                               /* the position's capture time last fed */
+static long g_stats_text_at = 0;
+static char g_stats_text[48];
+static volatile int g_stats_resend = 0;                   /* the page opened: send the line again */
+static void stats_tick(long now) {
+    int valid = 0, spd = 0; long at = 0;
+    if (g_gps_mtx_ready) pthread_mutex_lock(g_gps_mtx);
+    if (g_pos_raw.captured) { valid = g_pos_raw.valid; spd = g_pos_raw.spd; at = g_pos_raw.at_ms; }
+    if (g_gps_mtx_ready) pthread_mutex_unlock(g_gps_mtx);
+    if (!valid) ds_feed(&g_stats, now, 0, 0);
+    else if (at != g_stats_at) { g_stats_at = at; ds_feed(&g_stats, now, spd, 1); }
+    if (g_stats_resend) { g_stats_resend = 0; g_stats_text[0] = 0; g_stats_text_at = 0; }
+    if (!g_car_open || !g_host.ui || (g_stats_text_at && now - g_stats_text_at < STATS_TEXT_MS)) return;
+    g_stats_text_at = now ? now : 1;
+    int metric = g_car_v.have[CAR_U_DIST] && g_car_v.v[CAR_U_DIST] == 0;
+    char t[48];
+    ds_text(&g_stats, metric, t, sizeof t);
+    if (str_eq(t, g_stats_text)) return;
+    copy_str(g_stats_text, t, sizeof g_stats_text);
+    g_host.ui(g_app, MODEL_STATS, t);
+}
 static void cardata_tick(long now) {
     if (g_car_open && g_car_ok) trac_tick(now);
     if (!g_car_open || !g_car_ok || (g_car_read && now - g_car_read < CAR_READ_MS)) return;
@@ -4281,6 +4310,7 @@ static void hmi_on_car(void*, int open) {
     g_svy_on = file_exists(CPL_CARSURVEY_ON) && g_svy_found;
     if (g_svy_on) survey_reset();
     trac_reset();
+    g_stats_resend = 1;
     g_car_read = 0; g_car_opened = mono_ms();
     cardata_lines();
     if (!g_car_ok) { clog("car data: page opened, nothing read (car data ready=0)"); return; }
