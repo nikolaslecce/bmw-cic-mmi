@@ -4183,14 +4183,29 @@ static long g_stats_at = 0;                               /* the position's capt
 static long g_stats_text_at = 0;
 static char g_stats_text[48];
 static volatile int g_stats_resend = 0;                   /* the page opened: send the line again */
+/* The page's 60-0 mph braking line (model 469, brake_test.h): fed with the same new fixes (any page), sent on change
+ * while the page is open; a finished run logged. */
+#include "brake_test.h"
+enum { MODEL_BRAKE = 469 };
+static BrakeTest g_brake = {0, 0, 0, 0, 0, 0, -1, -1, -1};
+static char g_brake_text[48];
 static void stats_tick(long now) {
     int valid = 0, spd = 0; long at = 0;
     if (g_gps_mtx_ready) pthread_mutex_lock(g_gps_mtx);
     if (g_pos_raw.captured) { valid = g_pos_raw.valid; spd = g_pos_raw.spd; at = g_pos_raw.at_ms; }
     if (g_gps_mtx_ready) pthread_mutex_unlock(g_gps_mtx);
-    if (!valid) ds_feed(&g_stats, now, 0, 0);
-    else if (at != g_stats_at) { g_stats_at = at; ds_feed(&g_stats, now, spd, 1); }
-    if (g_stats_resend) { g_stats_resend = 0; g_stats_text[0] = 0; g_stats_text_at = 0; }
+    if (!valid) { ds_feed(&g_stats, now, 0, 0); bt_feed(&g_brake, now, 0, 0); }
+    else if (at != g_stats_at) { g_stats_at = at; ds_feed(&g_stats, now, spd, 1); bt_feed(&g_brake, at, spd, 1); }
+    if (g_stats_resend) { g_stats_resend = 0; g_stats_text[0] = 0; g_stats_text_at = 0; g_brake_text[0] = 0; }
+    long bcm = bt_done(&g_brake);
+    if (bcm >= 0 && g_logs) {
+        char lb[48]; unsigned ln = put_str(lb, 0, "brake: 60-0 "); ln = bt_put_uint(lb, ln, sizeof lb, bt_m(bcm));
+        ln = bt_put(lb, ln, sizeof lb, " m"); lb[ln] = 0; clog(lb);
+    }
+    if (g_car_open && g_host.ui) {
+        char bt[48]; bt_text(&g_brake, bt, sizeof bt);
+        if (!str_eq(bt, g_brake_text)) { copy_str(g_brake_text, bt, sizeof g_brake_text); g_host.ui(g_app, MODEL_BRAKE, bt); }
+    }
     if (!g_car_open || !g_host.ui || (g_stats_text_at && now - g_stats_text_at < STATS_TEXT_MS)) return;
     g_stats_text_at = now ? now : 1;
     int metric = g_car_v.have[CAR_U_DIST] && g_car_v.v[CAR_U_DIST] == 0;

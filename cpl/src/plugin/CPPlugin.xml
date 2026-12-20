@@ -51,6 +51,7 @@
       <raDataModel id="461" />
       <raGaugeModel id="480" modelType="Progress" min="0" max="100" value="0" increment="1" />
       <raDataModel id="467" />
+      <raDataModel id="469" />
       <raGaugeModel id="462" min="0" max="100" value="50" increment="1" />
       <raGaugeModel id="463" min="0" max="100" value="50" increment="1" />
       <raDataModel id="464" />
@@ -110,6 +111,7 @@
           <button id="44" action="404" text="--" model="460" />
           <button id="45" action="404" text="--" model="461" />
           <button id="49" action="404" text="--" model="467" />
+          <button id="51" action="404" text="--" model="469" />
         </components>
       </hmiState>
     </hmiStates>
