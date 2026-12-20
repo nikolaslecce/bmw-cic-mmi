@@ -1456,8 +1456,9 @@ static int rgb_show() {
     if (l1 == CPL_L1ST_OFF || l1 == CPL_L1ST_BLOCKED || *(unsigned long*)iba_a(0x091fda28UL) != 0) return 1;
     if (menu_hide() != 0) return 0;
     g_rgb_shown = 1; g_session_shown = 1;
-    /* popups.on: each of HmiMain's lists while the picture is up garbled it for a frame or two; ours stays instead */
-    if (g_cp_l1_keep_list) g_cp_l1_keep_list(g_hmi_alpha ? 256 : 0);
+    /* each of HmiMain's lists while the picture is up garbled it for a frame or two; ours stays instead ({0x100} with
+       popups.on, else {29}) */
+    if (g_cp_l1_keep_list) g_cp_l1_keep_list(menu_list_cid());
     int rc = g_cp_l1_take();
     clog_val("L1: take (0 taken: capture unbound, picture on L1; 1 later by libcicplay; -1 failed -> display stops)", rc);
     /* the take hands libcicplay's checks on if an earlier session (without popups.on) armed them; they would put {29} back */
@@ -1495,7 +1496,11 @@ static const char* rgb_begin() {
     g_rgb_active = 1; g_rgb_pending = 0;   /* shown at the first DSP picture */
     /* libcicplay's own show puts up {29}, without the HMI: with popups.on our job shows the picture, with {0x100} */
     if (g_cp_l1_arm && file_exists(CPL_POPUPS_ON)) clog("L1: popups.on: our next job shows the first picture (libcicplay's own show not armed)");
-    else if (g_cp_l1_arm) clog_val("L1: libcicplay shows the first picture itself (0 armed, -1 our next job does)", g_cp_l1_arm(&l1_auto));
+    else if (g_cp_l1_arm) {
+        /* its own show keeps {29} too: HmiMain's lists right after the first picture glitched it until answered */
+        if (g_cp_l1_keep_list) g_cp_l1_keep_list(CPL_L1_CID_NONE);
+        clog_val("L1: libcicplay shows the first picture itself (0 armed, -1 our next job does)", g_cp_l1_arm(&l1_auto));
+    }
     return 0;
 }
 /* 0, or why the display has to stop (status text). */

@@ -189,6 +189,10 @@ CarPlay session is on screen:
 
 Known: the picture may flicker once just after it appears. Off, none of this runs and nothing of HmiMain is hooked.
 
+With or without `popups.on`, HmiMain's own screen lists are not passed on while the CarPlay picture is up (camera and
+video lists still are): each one garbled the picture for a frame or two before the plugin's list was put back, which
+it would have been anyway (`HmiMain's list of N not shown` in `cicplay.log`).
+
 ## Languages
 
 The CarPlay page follows the language set on the CIC: the button labels, the settings line under them and the status

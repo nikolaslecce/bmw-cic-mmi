@@ -879,7 +879,10 @@ static int l1_show_hook(int *cids, int n, int display)
         return add ? show_with_menu(cids, n, display) : L1S.real_show(cids, n, display);
     }
     pthread_mutex_lock(&g_l1m);
-    if (display == 0 && cids && L1S.keep_cid && L1S.asserting && !L1S.blocked) {
+    /* the flip thread's own show (AUTO_SHOWN) only while the plugin's checks say yes: a no goes on below, where
+       auto_answer_locked gives the screen back */
+    if (display == 0 && cids && L1S.keep_cid && L1S.asserting && !L1S.blocked &&
+        (L1S.autost != AUTO_SHOWN || L1S.auto_fn(CPL_L1AUTO_MAY))) {
         L1S.last_no28_ms = l1_now_ms();
         L1S.last_list_28 = 0;
         L1S.kept++;
