@@ -4220,12 +4220,19 @@ static void stats_tick(long now) {
 #include "launch_timer.h"
 enum { MODEL_LAUNCH = 466, LAUNCH_STALE_MS = 2000 };
 static LaunchTimer g_launch;
+/* The page's quarter-mile line (model 468, quarter_mile.h), fed the same way. */
+#include "quarter_mile.h"
+enum { MODEL_QM = 468 };
+static QuarterMile g_qm;
+static long g_qm_fix = 0;
+static char g_qm_text[48];
 static int g_launch_init = 0;
 static long g_launch_fix = 0;
 static char g_launch_text[48];
 static void launch_reset() {
-    if (!g_launch_init) { lt_reset(&g_launch); g_launch_init = 1; }
+    if (!g_launch_init) { lt_reset(&g_launch); qm_reset(&g_qm); g_launch_init = 1; }
     g_launch_text[0] = 0; g_launch_fix = 0;
+    g_qm_text[0] = 0; g_qm_fix = 0;
 }
 static void launch_tick(long now) {
     if (!g_launch_init) launch_reset();
@@ -4244,9 +4251,28 @@ static void launch_tick(long now) {
     copy_str(g_launch_text, t, sizeof g_launch_text);
     g_host.ui(g_app, MODEL_LAUNCH, t);
 }
+static void qm_tick(long now) {
+    if (!g_launch_init) launch_reset();
+    int valid = 0, spd = 0; long at = 0;
+    if (g_gps_mtx_ready) pthread_mutex_lock(g_gps_mtx);
+    if (g_pos_raw.captured) { valid = g_pos_raw.valid; spd = g_pos_raw.spd; at = g_pos_raw.at_ms; }
+    if (g_gps_mtx_ready) pthread_mutex_unlock(g_gps_mtx);
+    if (!valid || !at || now - at > LAUNCH_STALE_MS) qm_feed(&g_qm, now, 0, 0);
+    else if (at != g_qm_fix) { g_qm_fix = at; qm_feed(&g_qm, at, spd < 0 ? 0 : spd, 1); }
+    long ms = qm_done(&g_qm);
+    if (ms >= 0 && g_logs) {
+        char b[48]; unsigned n = put_str(b, 0, "quarter: 1/4 mi "); n = lt_put_secs(b, n, sizeof b, ms);
+        n = lt_put(b, n, sizeof b, " @ "); n = qm_put_uint(b, n, sizeof b, (unsigned long)g_qm.last_mph);
+        n = lt_put(b, n, sizeof b, " mph"); b[n] = 0; clog(b);
+    }
+    char t[48]; qm_text(&g_qm, t, sizeof t);
+    if (str_eq(t, g_qm_text) || !g_host.ui) return;
+    copy_str(g_qm_text, t, sizeof g_qm_text);
+    g_host.ui(g_app, MODEL_QM, t);
+}
 static void cardata_tick(long now) {
     if (g_car_open && g_car_ok) trac_tick(now);
-    if (g_car_open) launch_tick(now);
+    if (g_car_open) { launch_tick(now); qm_tick(now); }
     if (!g_car_open || !g_car_ok || (g_car_read && now - g_car_read < CAR_READ_MS)) return;
     g_car_read = now ? now : 1;
     char* px[CAR_PX_N];

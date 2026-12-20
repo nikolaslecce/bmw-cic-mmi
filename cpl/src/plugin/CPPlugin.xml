@@ -57,6 +57,7 @@
       <raDataModel id="464" />
       <raDataModel id="465" />
       <raDataModel id="466" />
+      <raDataModel id="468" />
       <raDataRequestModel id="430" modelType="vehicle.location" />
       <raDataRequestModel id="431" modelType="mmi.language" />
     </models>
@@ -104,6 +105,7 @@
           </gauge>
           <gauge id="47" text="Rear" model="463" action="404" changeAction="405" textModel="465" />
           <button id="48" action="404" text="--" model="466" />
+          <button id="50" action="404" text="--" model="468" />
           <button id="40" action="404" text="--" model="456" />
           <button id="41" action="404" text="--" model="457" />
           <button id="42" action="404" text="--" model="458" />
