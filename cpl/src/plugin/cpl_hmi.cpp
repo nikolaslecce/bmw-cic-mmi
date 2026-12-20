@@ -4200,8 +4200,38 @@ static void stats_tick(long now) {
     copy_str(g_stats_text, t, sizeof g_stats_text);
     g_host.ui(g_app, MODEL_STATS, t);
 }
+/* The page's 0-60 mph line (model 466, launch_timer.h): fed each new GPS fix while the page is open (a fix older
+ * than LAUNCH_STALE_MS counts as lost), sent on change; a finished run logged. */
+#include "launch_timer.h"
+enum { MODEL_LAUNCH = 466, LAUNCH_STALE_MS = 2000 };
+static LaunchTimer g_launch;
+static int g_launch_init = 0;
+static long g_launch_fix = 0;
+static char g_launch_text[48];
+static void launch_reset() {
+    if (!g_launch_init) { lt_reset(&g_launch); g_launch_init = 1; }
+    g_launch_text[0] = 0; g_launch_fix = 0;
+}
+static void launch_tick(long now) {
+    if (!g_launch_init) launch_reset();
+    int valid = 0, spd = 0; long at = 0;
+    if (g_gps_mtx_ready) pthread_mutex_lock(g_gps_mtx);
+    if (g_pos_raw.captured) { valid = g_pos_raw.valid; spd = g_pos_raw.spd; at = g_pos_raw.at_ms; }
+    if (g_gps_mtx_ready) pthread_mutex_unlock(g_gps_mtx);
+    if (!valid || !at || now - at > LAUNCH_STALE_MS) lt_feed(&g_launch, now, 0, 0);
+    else if (at != g_launch_fix) { g_launch_fix = at; lt_feed(&g_launch, at, spd < 0 ? 0 : spd, 1); }
+    long ms = lt_done(&g_launch);
+    if (ms >= 0 && g_logs) {
+        char b[48]; unsigned n = put_str(b, 0, "launch: 0-60 "); n = lt_put_secs(b, n, sizeof b, ms); b[n] = 0; clog(b);
+    }
+    char t[48]; lt_text(&g_launch, t, sizeof t);
+    if (str_eq(t, g_launch_text) || !g_host.ui) return;
+    copy_str(g_launch_text, t, sizeof g_launch_text);
+    g_host.ui(g_app, MODEL_LAUNCH, t);
+}
 static void cardata_tick(long now) {
     if (g_car_open && g_car_ok) trac_tick(now);
+    if (g_car_open) launch_tick(now);
     if (!g_car_open || !g_car_ok || (g_car_read && now - g_car_read < CAR_READ_MS)) return;
     g_car_read = now ? now : 1;
     char* px[CAR_PX_N];
@@ -4311,6 +4341,7 @@ static void hmi_on_car(void*, int open) {
     if (g_svy_on) survey_reset();
     trac_reset();
     g_stats_resend = 1;
+    launch_reset();
     g_car_read = 0; g_car_opened = mono_ms();
     cardata_lines();
     if (!g_car_ok) { clog("car data: page opened, nothing read (car data ready=0)"); return; }
