@@ -3904,7 +3904,7 @@ struct TuiKeyState {
     unsigned long* slot;
     unsigned long get_appmgr;
     unsigned long appmgr_vptr;
-    unsigned long set_fn;    /* HmiMain's setActiveApp (vtable +0x14) as checked, also while tel_mm's hook is in it */
+    unsigned long set_fn;    /* HmiMain's setActiveApp (vtable +0x14) as checked, also while mm_set_hook is in it */
     unsigned long ctrl_ev;   /* CHmiMainMenuL6::controllerEvent, for hk_key_scan */
     int appmgr_ok;
 };
@@ -3916,15 +3916,18 @@ struct TuiKeySlot {
 };
 static TuiKeyState g_tk;
 static TuiKeySlot g_tui_slots[CPL_BTN_TUI_COUNT];
-/* TEL outside CarPlay from the CIC's own screens (tel_mm_*, after tui_key_restore). */
-static int tel_mm_set_hook(void* self, int app);
-struct TelMmState {
-    unsigned long orig;              /* what the entry held (HmiMain's setActiveApp); kept after restore */
-    unsigned long* slot;             /* _ZTV22CHmiApplicationManager + 0x1c while hooked */
-    unsigned long ra[HK_MAX_SITES];  /* return addresses of the TEL function's setActiveApp calls */
-    int nsites, scanned;
+/* iDrive hardkeys on the CIC's own screens (mm_*, after tui_key_restore): one hook on CHmiApplicationManager's
+ * setActiveApp entry for every key in kMmKey; the call's return address says which key's function made it (hk_scan.h). */
+enum { MM_TEL = 0, MM_KEYS = 1 };
+static int mm_set_hook(void* self, int app);
+struct MmState {
+    unsigned long orig;                       /* what the entry held (HmiMain's setActiveApp); kept after restore */
+    unsigned long* slot;                      /* _ZTV22CHmiApplicationManager + 0x1c while hooked */
+    unsigned long ra[MM_KEYS][HK_MAX_SITES];  /* return addresses of each key function's setActiveApp calls */
+    int app[MM_KEYS][HK_MAX_SITES];           /* the application each one opens */
+    int nsites[MM_KEYS], scanned;
 };
-static TelMmState g_tm;
+static MmState g_mm;
 static volatile long g_tm_last_ms = 0;  /* mono_ms of the last TEL taken from a CIC screen, 0 none */
 static volatile long g_tm_eat_ms = 0;   /* same, until TEL's release: its repeats and release are not CarPlay's */
 static int g_tk_appmgr_ready() { return g_tk.appmgr_ok; }
@@ -3977,7 +3980,7 @@ static unsigned long tui_appmgr_fn(void** mgr_out, unsigned word) {
     typedef void* (*GetAppMgr)();
     void* mgr = ((GetAppMgr)g_tk.get_appmgr)();
     if (!mgr || *(unsigned long*)mgr != g_tk.appmgr_vptr) return 0;
-    /* word 5: HmiMain's own setActiveApp; the vtable entry holds tel_mm's hook while a session runs. */
+    /* word 5: HmiMain's own setActiveApp; the vtable entry holds mm_set_hook while a session runs. */
     unsigned long fn = word == 5 ? g_tk.set_fn : ((const unsigned long*)g_tk.appmgr_vptr)[word];
     if (!tui_code_ptr(fn)) return 0;
     *mgr_out = mgr;
@@ -4087,7 +4090,7 @@ static int tui_key_hook(void* self, unsigned key, int pressed, int is_long, int*
     }
     if (sl.swallowed) return 1;                            /* ignore long-press repeats while held */
     /* TEL with a CarPlay session running but CarPlay not on screen (CarPlay's other pages; the CIC's own screens go
-       through tel_mm) and no camera view: CarPlay's Phone list, the phone is asked for it now, CarPlay's page is
+       through mm_set_hook) and no camera view: CarPlay's Phone list, the phone is asked for it now, CarPlay's page is
        opened on the release. */
     if (btn == CPL_BTN_TEL && tel_opens_phone() && !g_live_disp && !g_cam && !cam_view() && g_cp_input && g_app &&
         voice_session()) {
@@ -4176,7 +4179,7 @@ static void tui_key_install(void* self) {
             void* mgr = ((GetAppMgr)get_inst)();
             appmgr_vptr = (unsigned long)(appvt + 2);
             unsigned long cur = appvt[7];
-            if (cur == (unsigned long)&tel_mm_set_hook) cur = g_tm.orig;   /* tel_mm's hook still in the entry */
+            if (cur == (unsigned long)&mm_set_hook) cur = g_mm.orig;   /* the main-menu hook still in the entry */
             set_fn = mgr && *(unsigned long*)mgr == appmgr_vptr ? cur : 0;
             if (tui_code_ptr(set_fn)) appmgr_ok = 1;
             else {
@@ -4231,15 +4234,20 @@ static void tui_key_restore() {
     }
     tui_keys_release("session end");
 }
-/* TEL outside CarPlay from the CIC's own screens. TEL on any iDrive screen but CarPlay's own page never reaches the
- * TerminalUI hook: CHmiMainMenuL6's TEL hardkey function opens the BMW phone with setActiveApp(3) (hk_scan.h). While
- * a session runs, CHmiApplicationManager's setActiveApp entry (vtable +0x14) holds tel_mm_set_hook. A call that
- * returns into that function, with TEL set to phone or call, a CarPlay session running but not on screen and no
- * camera view, asks the phone for its Phone app and brings CarPlay's page up instead (cp_page_open), list mode as
- * from the call button. Every other call goes to HmiMain's setActiveApp unchanged. Sites not found exactly, or the
- * entry not HmiMain's: no hook, TEL opens the BMW phone there as before. */
-#define TEL_MM_WINDOW 0x4000UL  /* hk_key_scan reads controllerEvent +- 16 KiB (switch -0x544, TEL function +0x1e08
-                                   on B1107) */
+/* The CIC's own screens. There an iDrive hardkey never reaches the TerminalUI hook: CHmiMainMenuL6's hardkey function
+ * opens its application with setActiveApp (hk_scan.h); TEL's opens the BMW phone (3). While a session runs,
+ * CHmiApplicationManager's setActiveApp entry (vtable +0x14) holds mm_set_hook, one hook for every key in kMmKey. A
+ * call that returns into one of those functions goes to that key's take function: TEL's (tel=phone or call), with a
+ * CarPlay session running but not on screen and no camera view, asks the phone for its Phone app and brings CarPlay's
+ * page up instead (cp_page_open), list mode as from the call button. Every other call goes to HmiMain's setActiveApp
+ * unchanged. A key whose sites are not found exactly stays stock; with none found, or the entry not HmiMain's, nothing
+ * is hooked. */
+#define MM_WINDOW 0x4000UL  /* hk_key_scan reads controllerEvent +- 16 KiB (switch -0x544, TEL function +0x1e08 on
+                               B1107) */
+static const unsigned kMmKey[MM_KEYS] = {CIC_KEY_TEL};
+static const char* const kMmName[MM_KEYS] = {"TEL"};
+/* Whether a key wants the hook: TEL set to open CarPlay's Phone. */
+static int mm_wanted() { return tel_opens_phone(); }
 static int tel_mm_take(void* self, int app) {
     if (!tel_opens_phone()) return 0;
     if (!g_tk.appmgr_vptr || *(unsigned long*)self != g_tk.appmgr_vptr) return 0;
@@ -4258,65 +4266,72 @@ static int tel_mm_take(void* self, int app) {
     cp_page_open();
     return 1;
 }
-static int tel_mm_set_hook(void* self, int app) {
+static int mm_set_hook(void* self, int app) {
     unsigned long ra = (unsigned long)__builtin_return_address(0);
-    int i = 0;
-    while (i < g_tm.nsites && g_tm.ra[i] != ra) ++i;
+    int key = -1;
+    for (int k = 0; k < MM_KEYS && key < 0; ++k)
+        for (int i = 0; i < g_mm.nsites[k]; ++i)
+            if (g_mm.ra[k][i] == ra) { key = k; break; }
     if (g_logs) {
         char b[96]; unsigned n = put_str(b, 0, "setActiveApp "); n = put_int(b, n, app);
-        n = put_str(b, n, i < g_tm.nsites ? " from the TEL key, return " : " from "); n = put_hex(b, n, ra);
-        b[n] = 0; clog(b);
+        if (key >= 0) { n = put_str(b, n, " from the "); n = put_str(b, n, kMmName[key]); n = put_str(b, n, " key, return "); }
+        else n = put_str(b, n, " from ");
+        n = put_hex(b, n, ra); b[n] = 0; clog(b);
     }
-    if (i < g_tm.nsites && tel_mm_take(self, app)) return 1;
-    return ((int (*)(void*, int))g_tm.orig)(self, app);
+    if (key == MM_TEL && tel_mm_take(self, app)) return 1;
+    return ((int (*)(void*, int))g_mm.orig)(self, app);
 }
-static void tel_mm_install() {
+static void mm_install() {
     char t[192]; unsigned n;
-    if (g_tm.slot) return;
+    if (g_mm.slot) return;
     if (!g_tk.appmgr_ok || !tui_code_ptr(g_tk.set_fn) || !tui_code_ptr(g_tk.ctrl_ev) || !g_tk.get_appmgr) {
-        clog("[cpl.tel_mm.no_appmgr] TEL from CIC screens stays stock: no application manager");
+        clog("[cpl.mm.no_appmgr] iDrive keys on CIC screens stay stock: no application manager");
         return;
     }
-    if (!g_tm.scanned) {                                   /* once per load: HmiMain's code does not change */
-        g_tm.scanned = 1;
+    if (!g_mm.scanned) {                                   /* once per load: HmiMain's code does not change */
+        g_mm.scanned = 1;
         unsigned long ce = g_tk.ctrl_ev;
-        hk_mem m; m.va = ce - TEL_MM_WINDOW; m.len = 2 * TEL_MM_WINDOW; m.p = (const unsigned char*)m.va;
-        hk_scan_result r;
-        r.hk_switch = r.fn = r.fn_end = 0; r.nsites = 0;
-        int rc = tui_code_ptr(m.va) && tui_code_ptr(m.va + m.len) ? hk_key_scan(&m, ce, g_tk.get_appmgr, CIC_KEY_TEL, &r)
-                                                                  : (int)HK_SCAN_BAD_ARGS;
-        if (rc != HK_SCAN_OK) r.nsites = 0;
-        n = put_str(t, 0, rc == HK_SCAN_OK ? "TEL outside CarPlay (CIC screens): TEL key switch=" :
-                                            "[cpl.tel_mm.scan] TEL from CIC screens stays stock: switch=");
-        n = put_hex(t, n, r.hk_switch); n = put_str(t, n, " tel="); n = put_hex(t, n, r.fn);
-        n = put_str(t, n, " end="); n = put_hex(t, n, r.fn_end); n = put_str(t, n, " rc="); n = put_int(t, n, rc);
-        for (int k = 0; k < r.nsites; ++k) {
-            g_tm.ra[k] = r.site[k].ra;
-            n = put_str(t, n, " app "); n = put_int(t, n, r.site[k].app);
-            n = put_str(t, n, "@"); n = put_hex(t, n, r.site[k].ra);
+        hk_mem m; m.va = ce - MM_WINDOW; m.len = 2 * MM_WINDOW; m.p = (const unsigned char*)m.va;
+        int in = tui_code_ptr(m.va) && tui_code_ptr(m.va + m.len);
+        for (int key = 0; key < MM_KEYS; ++key) {
+            hk_scan_result r;
+            r.hk_switch = r.fn = r.fn_end = 0; r.nsites = 0;
+            int rc = in ? hk_key_scan(&m, ce, g_tk.get_appmgr, kMmKey[key], &r) : (int)HK_SCAN_BAD_ARGS;
+            if (rc != HK_SCAN_OK) r.nsites = 0;
+            n = put_str(t, 0, rc == HK_SCAN_OK ? "CIC screens: " : "[cpl.mm.scan] CIC screens: ");
+            n = put_str(t, n, kMmName[key]); n = put_str(t, n, rc == HK_SCAN_OK ? " key switch=" : " stays stock: switch=");
+            n = put_hex(t, n, r.hk_switch); n = put_str(t, n, " fn="); n = put_hex(t, n, r.fn);
+            n = put_str(t, n, " end="); n = put_hex(t, n, r.fn_end); n = put_str(t, n, " rc="); n = put_int(t, n, rc);
+            for (int k = 0; k < r.nsites; ++k) {
+                g_mm.ra[key][k] = r.site[k].ra; g_mm.app[key][k] = r.site[k].app;
+                n = put_str(t, n, " app "); n = put_int(t, n, r.site[k].app);
+                n = put_str(t, n, "@"); n = put_hex(t, n, r.site[k].ra);
+            }
+            t[n] = 0; clog(t);
+            g_mm.nsites[key] = r.nsites;
         }
-        t[n] = 0; clog(t);
-        g_tm.nsites = r.nsites;
     }
-    if (!g_tm.nsites) return;
+    int any = 0;
+    for (int key = 0; key < MM_KEYS; ++key) any |= g_mm.nsites[key] != 0;
+    if (!any) return;
     unsigned long* slot = (unsigned long*)g_tk.appmgr_vptr + 5;   /* _ZTV22CHmiApplicationManager + 0x1c */
     unsigned long cur = *slot;
-    if (cur == (unsigned long)&tel_mm_set_hook) { g_tm.slot = slot; clog("TEL outside CarPlay (CIC screens): hook still in"); return; }
+    if (cur == (unsigned long)&mm_set_hook) { g_mm.slot = slot; clog("CIC screens: setActiveApp hook still in"); return; }
     if (cur != g_tk.set_fn) {
-        n = put_str(t, 0, "[cpl.tel_mm.slot] TEL from CIC screens stays stock: setActiveApp entry holds ");
+        n = put_str(t, 0, "[cpl.mm.slot] iDrive keys on CIC screens stay stock: setActiveApp entry holds ");
         n = put_hex(t, n, cur); t[n] = 0; clog(t);
         return;
     }
-    g_tm.orig = cur;
-    g_tm.slot = slot; *slot = (unsigned long)&tel_mm_set_hook;   /* one aligned store */
-    n = put_str(t, 0, "TEL outside CarPlay (CIC screens): setActiveApp hook installed, orig="); n = put_hex(t, n, cur);
+    g_mm.orig = cur;
+    g_mm.slot = slot; *slot = (unsigned long)&mm_set_hook;   /* one aligned store */
+    n = put_str(t, 0, "CIC screens: setActiveApp hook installed, orig="); n = put_hex(t, n, cur);
     t[n] = 0; clog(t);
 }
-/* Gives the entry back only if it still holds our hook. g_tm.orig stays (a call already in the hook still uses it). */
-static void tel_mm_restore() {
-    if (g_tm.slot) {
-        if (*g_tm.slot == (unsigned long)&tel_mm_set_hook) *g_tm.slot = g_tm.orig;
-        g_tm.slot = 0;
+/* Gives the entry back only if it still holds our hook. g_mm.orig stays (a call already in the hook still uses it). */
+static void mm_restore() {
+    if (g_mm.slot) {
+        if (*g_mm.slot == (unsigned long)&mm_set_hook) *g_mm.slot = g_mm.orig;
+        g_mm.slot = 0;
     }
     g_tm_last_ms = 0; g_tm_eat_ms = 0;
 }
@@ -4718,7 +4733,7 @@ static void keys_install() {
     buttons_load();
     void* self = dlopen(0, 2);
     tui_key_install(self);                                 /* needs no HmiMain profile; resolves appmgr first */
-    if (tel_opens_phone()) tel_mm_install();              /* needs tui_key_install's appmgr */
+    if (mm_wanted()) mm_install();                         /* needs tui_key_install's appmgr */
     ptt_install(self);                                     /* needs no HmiMain profile */
     tel_install(self);                                     /* needs no HmiMain profile */
     if (!iba_profile_select()) { clog("keys: HmiMain not supported, no skip-key hook"); return; }
@@ -4775,7 +4790,7 @@ static void keys_restore() {
     ptt_restore();
     tel_restore();
     tui_key_restore();
-    tel_mm_restore();
+    mm_restore();
     tuiv_restore();
     gps_restore();
 }
