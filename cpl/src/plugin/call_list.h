@@ -1,7 +1,7 @@
 #ifndef CPL_CALL_LIST_H
 #define CPL_CALL_LIST_H
 /* List mode for the steering wheel's skip and call buttons, as the stock CIC does it with its own phone list: the call
- * button opens CarPlay's Phone app, then for CPL_CALL_LIST_MS after the last such press the skip rocker moves through
+ * button (or the iDrive's TEL) opens CarPlay's Phone app, then for CPL_CALL_LIST_MS after the last such press the skip rocker moves through
  * the list (one CarPlay knob step a press: next = down, previous = up) and the call button sends Select (dials the
  * highlighted entry). CarPlay never tells the car what is on its screen (modesChanged only says who owns the screen
  * and the audio, and whether a call, Siri or directions run), so list mode starts from the driver's own press and
@@ -27,10 +27,15 @@ struct CplCallList {
     long last_ms;          /* its start, or its last skip press */
 };
 
-/* Whether the telephone button's opening of the Phone app starts list mode: call_list on, the telephone button set to
- * call, and the wheel's skip hooked at all (mfl_skip=stock could not scroll: the button then stays as it was). */
-static int cpl_call_list_may_start(const struct CplButtonConfig* cfg) {
-    return cfg->call_list && cfg->action[CPL_BTN_MFL_TEL] == CPL_ACT_CALL && cpl_button_pair_on(cfg, CPL_BTN_MFL_SKIP);
+/* Whether button btn's opening of the Phone app starts list mode: call_list on, the wheel's skip hooked at all
+ * (mfl_skip=stock could not scroll: the button then stays as it was), and btn the wheel's telephone button set to call
+ * or the iDrive's TEL set to phone or call. */
+static int cpl_call_list_may_start(const struct CplButtonConfig* cfg, int btn) {
+    int act;
+    if (btn != CPL_BTN_MFL_TEL && btn != CPL_BTN_TEL) return 0;
+    if (!cfg->call_list || !cpl_button_pair_on(cfg, CPL_BTN_MFL_SKIP)) return 0;
+    act = cfg->action[btn];
+    return act == CPL_ACT_CALL || (btn == CPL_BTN_TEL && act == CPL_ACT_PHONE);
 }
 static void cpl_call_list_start(struct CplCallList* cl, long now) {
     cl->on = 1;
