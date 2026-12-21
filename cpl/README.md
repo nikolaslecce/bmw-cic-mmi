@@ -94,7 +94,8 @@ the bar where it stopped, beside the status line's reason, until the next connec
 ## Settings page
 
 **Settings**, under the settings line on the CarPlay page, opens a page of its own (BACK returns to the CarPlay page).
-Its first three buttons show a setting and turn it over when pressed; the fourth opens the Dark mode page (below):
+Its first three are checkboxes, ticked while the setting is on; pressing one turns it over. The fourth opens the Dark
+mode page (below):
 
 - **Radio with CarPlay** (`CPLSET/keeppic.on`): another audio source picked in the CIC (RADIO, ...) while CarPlay
   plays no longer closes CarPlay. Its picture stays (hidden while the CIC shows its own screens) over the other
@@ -106,6 +107,36 @@ Its first three buttons show a setting and turn it over when pressed; the fourth
 
 They write the same files the stick sets, so a stick install sets them again from the stick: put `keeppic.on` and
 `popups.on` in `CPLSET/` and `nav_outside=maps` in `buttons.txt` to keep them on.
+
+### Buttons, Display and Advanced
+
+Under Dark mode the Settings page has three more buttons, each opening a page of menus (BACK goes up one page). Each
+setting shows its value, and the line under the buttons says when a change applies:
+
+| Page | Its pages | What a press does | File | Applies |
+|------|-----------|-------------------|------|---------|
+| **Buttons** | **iDrive keys**: MENU, OPTION, MEDIA, RADIO, TEL, NAV, BACK, \|<< >>\| | sets the key's next action (e.g. MENU: CarPlay Home → CIC menu → BMW) | `buttons.txt` | next Connect |
+| | **Steering wheel**: voice, phone, skip buttons, scroll wheel (turned, pushed, held), wheel direction; phone list (a checkbox) | the same | `buttons.txt` | next Connect |
+| | **NAV outside CarPlay**: BMW navigation, CarPlay Maps, Now Playing, Phone, Music | picks one (`nav_outside`) | `buttons.txt` | at once |
+| **Display** | **Frame rate**: 10, 15, 20, 25, 30 fps | picks one | `maxfps.txt` | next Connect |
+| | **Driver's side**: left-hand, right-hand drive | picks one | `drive.txt` | next Connect |
+| **Advanced** | **About**: version, HmiMain build, certificate, name on the iPhone, CIC language | reads them again | — | — |
+| | **Diagnostics**: CarPlay, picture, sound, call, auto-open, how the last session ended | reads them again | — | — |
+| | **Workarounds**: call audio fix, car data survey (checkboxes) | on / off | `nosvs.on`, `carsurvey.on` | next CIC start / Car data page |
+| | **Buttons to defaults** | the second press within 8 s puts `buttons.txt` aside as `buttons.txt.bak` | `buttons.txt` | next Connect |
+
+A checkbox's tick needs HmiMain's `PluginApp::updateModel(unsigned, bool)`. On a build without it, the checkboxes say
+"on" or "off" after their name instead (the log says so once).
+
+A key only offers the actions `buttons.txt` allows for it. A press that would leave CarPlay with no key back to the CIC
+(MENU not BMW's own and no key set to the CIC menu) skips that action, and the line says "One key must lead to the CIC
+menu" (the key stays as it is when no other action is left). An action set in `buttons.txt` that the menu doesn't list (e.g. `tel=mute`) is shown by its
+file name, and the next press moves to the first action in the menu's list. Changing one key rewrites only that key's
+line, so comments and the other keys are kept.
+
+These pages write the stick's files too, so a stick install replaces them: `buttons.txt` and `drive.txt` when the stick
+has them, `maxfps.txt`, `nosvs.on` and `carsurvey.on` as the stick says (`switches.list`). To keep "Buttons to defaults",
+take `buttons.txt` off the stick. To undo it, rename `buttons.txt.bak` back.
 
 ## Button remapping (`CPLSET/buttons.txt`)
 
