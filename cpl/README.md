@@ -141,6 +141,9 @@ If `CHmiApplicationManager` cannot be resolved at runtime, `menu` and any `cic_h
 **Car data**, under Settings on the CarPlay page, opens a page with what the car reports, refreshed once a second
 while it is open (BACK returns to the CarPlay page; no phone or CarPlay session needed):
 
+- G-force, at the top: two bars, sideways and brake / accel, each under its value ("Sideways 0.12 g, pushed right",
+  "Braking 0.25 g"). The middle of a bar is 0 g and its ends 0.5 g; the bars move four times a second
+  (`g-force:` lines in `plugin.log`)
 - Engine and oil temperature
 - Outside temperature
 - Fuel and range

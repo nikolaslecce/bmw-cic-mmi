@@ -119,6 +119,9 @@ enum {
     ACTION_CAR_PAGE = 400, ACTION_CAR_LINE = 404,      /* the main page's Car data button; the page's lines (no-op) */
     MODEL_CAR = 455,                                   /* that button's label (sent by libcicplay) */
     PAGE_CAR = 39, PAGE_CAR_FIRST = 40, EVENT_CAR = 409,   /* lines 40..45, their texts models 456..461 (libcicplay) */
+    /* the Car data page's g-force bars (components 46 sideways, 47 brake / accel): their values 462/463 (0..100, sent
+       by libcicplay as digits, out as numbers); their texts 464/465 (the rows 57/58 above them) */
+    MODEL_TRAC_FIRST = 462,
     MODEL_STATUS = 382,
     MODEL_SCREEN = 386,
     MODEL_BTN_FIRST = 440,   /* 440..443: button labels, in CPL_W_BTN_* order */
@@ -249,7 +252,7 @@ static void sh_ui(void* a, unsigned m, const char* v) {
     if (!a) return;
     bmw::PluginApp* app = static_cast<bmw::PluginApp*>(a);
     if (!v) v = "";
-    if (m == MODEL_CONN_BAR) {   /* a gauge: the number in its digits */
+    if (m == MODEL_CONN_BAR || m == MODEL_TRAC_FIRST || m == MODEL_TRAC_FIRST + 1) {   /* a gauge: the number in its digits */
         int x = 0;
         for (const char* d = v; *d >= '0' && *d <= '9'; ++d) x = x * 10 + (*d - '0');
         if (!sh_int_update) return;

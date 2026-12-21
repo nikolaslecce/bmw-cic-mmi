@@ -629,6 +629,7 @@ static void visible_event(int vis) {
 #include "dark_mode.h"
 #include "car_data.h"
 #include "conn_bar.h"
+#include "gforce.h"
 #include "tui_key_scan.h"
 #include "hk_scan.h"
 #include "cpl_buttons.h"
@@ -3992,6 +3993,7 @@ static void survey_tick(long now, char* const* px) {
 }
 /* Once per library load, at the first page open: this HmiMain's build, the code called (fingerprints), the vtables. No
  * HmiMain calls. Any mismatch: off, and the page shows "--". */
+static void trac_install(void* self);   /* g-force bars (below) */
 static void cardata_install(void* self) {
     g_car_installed = 1; g_car_ok = 0;
     const IbaProfile* pr = iba_profile_select();
@@ -4020,12 +4022,109 @@ static void cardata_install(void* self) {
     for (int r = 0; r < CAR_ALL; ++r) g_car_logged[r] = 0;
     g_car_ok = ok;
     if (ok) survey_install(self);
+    if (ok) trac_install(self);
     if (g_logs) {
         char b[64]; unsigned n = put_str(b, 0, "car data ready="); n = put_int(b, n, ok); n = put_str(b, n, " (signals ");
         n = put_int(b, n, found); n = put_str(b, n, " of "); n = put_int(b, n, CAR_SIG_N); n = put_str(b, n, ")"); b[n] = 0; clog(b);
     }
 }
+/* ---- g-force bars: the Car data page's two bars (CPPlugin.xml gauges 46 sideways, 47 brake / accel) ----
+ * Every worker tick (~250 ms) while the page is open: Vehicle.CAccelerationVehicle's two 12-bit values (gforce.h:
+ * longitudinal at +126, lateral at +128) give the bars (50 at 0 g, the ends at 0.5 g), and their texts (the rows above
+ * the bars: "Sideways 0.12 g, pushed right", "Braking 0.25 g") at most twice a second. The bars' values go out as
+ * digits (CPPlugin's sh_ui sends them as numbers). The signal is attached, told and asked as the survey does. With
+ * logging, once a second while either value is 0.02 g or more (every 10 s otherwise): the bars, the signal's bytes and
+ * both values. Only HmiMain's own requests. */
+enum { MODEL_TRAC_BAR = 462, MODEL_TRAC_TEXT = 464, TRAC_TEXT_MS = 500, TRAC_LOG_MS = 1000,
+       TRAC_LOG_IDLE_MS = 10000, TRAC_ASK_MS = 3000, TRAC_ASK_RARE_MS = 30000, TRAC_SIG_N = 1 };
+struct TracSig { unsigned short at, fn; unsigned char bytes; const char* vt; };
+static const TracSig kTracSig[TRAC_SIG_N] = {
+    {6344, 0x500, 20, "_ZTVN11CPxyVehicle20CAccelerationVehicleE"}};
+struct TracState { unsigned long vptr; char* told; long ask; unsigned char added, there; };
+static TracState g_trac[TRAC_SIG_N];
+static int g_trac_found = 0, g_trac_bar[2] = {-1, -1};
+static long g_trac_text_at = 0, g_trac_log_at = 0;
+static char g_trac_text[2][48];
+static void trac_install(void* self) {
+    g_trac_found = 0;
+    for (int i = 0; i < TRAC_SIG_N; ++i) {
+        unsigned long* vt = (unsigned long*)dlsym(self, kTracSig[i].vt);
+        int ok = vt && vt[5] == g_car_dc[7].at && vt[15] == g_car_dc[4].at;
+        g_trac[i].vptr = ok ? (unsigned long)(vt + 2) : 0;
+        g_trac[i].told = 0; g_trac[i].ask = 0; g_trac[i].added = 0; g_trac[i].there = 0;
+        g_trac_found += ok;
+    }
+}
+static void trac_reset() {
+    for (int i = 0; i < TRAC_SIG_N; ++i) { g_trac[i].ask = 0; g_trac[i].there = 0; }
+    g_trac_bar[0] = g_trac_bar[1] = -1; g_trac_text[0][0] = g_trac_text[1][0] = 0;
+    g_trac_text_at = 0; g_trac_log_at = 0;
+}
+/* The signal, once it has a value (0 otherwise); attached, told and asked as needed. */
+static char* trac_sig(int i, char* p, long now) {
+    const TracSig& s = kTracSig[i];
+    TracState& st = g_trac[i];
+    if (!st.vptr || !p) return 0;
+    char* sig = p + s.at;
+    if (*(unsigned long*)sig != st.vptr) return 0;
+    if (!*(char**)(sig + 20) && s.fn && !st.added) {
+        st.added = 1;
+        ((void (*)(void*, void*, unsigned))g_car_dc[6].at)(sig, p, s.fn);
+        car_log("g-force: function added for ", s.vt, *(char**)(sig + 20) == p ? " (attached)" : " (not attached)");
+    }
+    if (*(char**)(sig + 20) != p) return 0;
+    if (st.told != sig) { st.told = sig; ((int (*)(void*))g_car_dc[4].at)(sig); }
+    int there = ((int (*)(void*))g_car_dc[3].at)(sig) != 0;
+    if (!st.ask || now - st.ask >= (there ? TRAC_ASK_RARE_MS : TRAC_ASK_MS)) { st.ask = now ? now : 1; car_ask(sig); }
+    if (there != st.there) { st.there = (unsigned char)there; car_log("g-force: ", s.vt, there ? " has a value" : " has no value"); }
+    return there ? sig : 0;
+}
+static void trac_send_bar(int k, int v) {
+    if (v == g_trac_bar[k] || !g_host.ui) return;
+    g_trac_bar[k] = v;
+    char b[8]; unsigned n = put_int(b, 0, v); b[n] = 0;
+    g_host.ui(g_app, MODEL_TRAC_BAR + k, b);
+}
+static void trac_send_text(int k, const char* t) {
+    if (str_eq(t, g_trac_text[k]) || !g_host.ui) return;
+    copy_str(g_trac_text[k], t, sizeof g_trac_text[k]);
+    g_host.ui(g_app, MODEL_TRAC_TEXT + k, t);
+}
+static unsigned trac_bytes(char* b, unsigned n, const char* sig, unsigned from, unsigned to) {
+    static const char hx[] = "0123456789abcdef";
+    if (!sig) return put_str(b, n, " --");
+    for (unsigned j = from; j < to; ++j) { unsigned char c = (unsigned char)sig[j]; b[n++] = ' '; b[n++] = hx[c >> 4]; b[n++] = hx[c & 15]; }
+    return n;
+}
+static void trac_tick(long now) {
+    char* p = (char*)((void* (*)(int))kCarProxy1121A[CAR_PX_VEHICLE].get.at)(0);
+    int up = p && *(unsigned long*)p == g_car_px_vptr[CAR_PX_VEHICLE] && *(int*)(p + 88) == 2 && *(void**)(p + 52);
+    if (!up) p = 0;
+    char* ac = trac_sig(0, p, now);
+    int lon = 0, lat = 0;
+    if (ac) {
+        const unsigned char* a = (const unsigned char*)ac;
+        lon = gf_s12(a[126], a[127]); lat = gf_s12(a[128], a[129]);
+    }
+    trac_send_bar(0, ac ? gf_bar(lat) : 50);
+    trac_send_bar(1, ac ? gf_bar(lon) : 50);
+    if (!g_trac_text_at || now - g_trac_text_at >= TRAC_TEXT_MS) {
+        g_trac_text_at = now ? now : 1;
+        char t[48];
+        gf_text(t, sizeof t, GF_SIDE, lat, ac != 0); trac_send_text(0, t);
+        gf_text(t, sizeof t, GF_LONG, lon, ac != 0); trac_send_text(1, t);
+    }
+    int felt = gf_cg(lat) >= GF_DIR_MIN_CG || gf_cg(lon) >= GF_DIR_MIN_CG;
+    if (!g_logs || (g_trac_log_at && now - g_trac_log_at < (felt ? TRAC_LOG_MS : TRAC_LOG_IDLE_MS))) return;
+    g_trac_log_at = now ? now : 1;
+    char b[120]; unsigned n = put_str(b, 0, "g-force: bars ");
+    n = put_int(b, n, g_trac_bar[0]); b[n++] = ' '; n = put_int(b, n, g_trac_bar[1]);
+    n = put_str(b, n, " accel"); n = trac_bytes(b, n, ac, 124, 132);
+    n = put_str(b, n, " lat "); n = put_int(b, n, lat); n = put_str(b, n, " lon "); n = put_int(b, n, lon);
+    b[n] = 0; clog(b);
+}
 static void cardata_tick(long now) {
+    if (g_car_open && g_car_ok) trac_tick(now);
     if (!g_car_open || !g_car_ok || (g_car_read && now - g_car_read < CAR_READ_MS)) return;
     g_car_read = now ? now : 1;
     char* px[CAR_PX_N];
@@ -4133,11 +4232,16 @@ static void hmi_on_car(void*, int open) {
     g_car_sig_told = 0;
     g_svy_on = file_exists(CPL_CARSURVEY_ON) && g_svy_found;
     if (g_svy_on) survey_reset();
+    trac_reset();
     g_car_read = 0; g_car_opened = mono_ms();
     cardata_lines();
     if (!g_car_ok) { clog("car data: page opened, nothing read (car data ready=0)"); return; }
     car_set_open(1);
     clog("car data: page opened");
+    if (g_logs) {
+        char b[64]; unsigned n = put_str(b, 0, "g-force: on, signal recognised="); n = put_int(b, n, g_trac_found);
+        b[n] = 0; clog(b);
+    }
     if (g_svy_on && g_logs) {
         char b[96]; unsigned n = put_str(b, 0, "car survey: on, "); n = put_int(b, n, g_svy_found); n = put_str(b, n, " of ");
         n = put_int(b, n, CAR_SURVEY_N); n = put_str(b, n, " signals recognised"); b[n] = 0; clog(b);
