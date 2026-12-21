@@ -133,13 +133,15 @@ int cicplay_l1_auto_end(void);
 int cicplay_take_request_ui(void);
 int cicplay_call_state(void);
 void cicplay_night(int);
+int cpl_name_read(const char* path, const char* fallback, char* out, unsigned size);   /* src/common/cpl_name.h */
 }
 
 namespace {
 enum {
     MODEL_STATUS = 382,
     MODEL_SCREEN = 386,
-    MODEL_SET_KEEPPIC = 444, MODEL_SET_NAV = 445, MODEL_SET_POPUPS = 447,   /* the settings buttons' labels */
+    MODEL_SET_KEEPPIC = 444, MODEL_SET_NAV = 445, MODEL_SET_POPUPS = 447,   /* the settings checkboxes' texts */
+    MODEL_TICK_KEEPPIC = 970, MODEL_TICK_NAV = 971, MODEL_TICK_POPUPS = 972, /* ... and their ticks (cpl_hmi_api.h) */
     MODEL_SETTINGS = 446,   /* the main page's Settings button's label */
     MODEL_DARK_LINE = 454,  /* the Dark mode page's line under its choices */
     MODEL_CAR = 455,        /* the main page's Car data button's label */
@@ -229,6 +231,7 @@ static int g_hmi_tid = -1;
  * English texts; tr_append() swaps them for the page only. The status line is made of parts joined by " | ", each
  * looked up on its own. */
 static volatile int g_lang = CPL_LANG_EN;
+static volatile int g_cic_lang = 0;   /* the mmi.language number itself, 0 until CPPlugin.so has one (About) */
 static unsigned long g_ui_mtx[16];
 static volatile int g_ui_mtx_ready = 0;
 /* The newest status line in English, whoever sent it (this library or CPPlugin.so through cicplay_hmi_status), so a
@@ -300,6 +303,7 @@ static int spawn(void* (*fn)(void*)) {
 }
 static void status_line(void* app);
 static void settings_labels(void* app);
+static void menu_send_page(void* app, int page);   /* the settings menus (settings_menu.h) */
 /* ---------------- libcicplay ---------------- */
 typedef int (*fn_int)(void);
 typedef void (*fn_void)(void);
@@ -635,6 +639,7 @@ static void visible_event(int vis) {
 #include "tui_key_scan.h"
 #include "hk_scan.h"
 #include "cpl_buttons.h"
+#include "settings_menu.h"
 #include "call_list.h"
 #include "hsct_resolve.h"
 /* HmiMain build profile (iba_profiles.h). 0 until iba_profile_select() found one;
@@ -6487,24 +6492,44 @@ static int setting_nav_on() {
     if (!g_btn_loaded) buttons_load();   /* before the first Connect: what buttons.txt says, not the defaults */
     return btn_cfg()->nav_outside != CPL_ACT_STOCK;
 }
-static void settings_label(void* app, unsigned model, const char* en, int on) {
+/* 1: CPPlugin.so can set a checkbox's tick, as HmiMain has PluginApp::updateModel(unsigned, bool) (cpl_hmi_api.h). Else the
+   checkboxes say on / off in their text. */
+static int ticks_ok() {
+#ifdef CPL_HMI_HOST_TEST
+    return 1;
+#else
+    static int ok = -1;
+    if (ok < 0) {
+        void* self = dlopen(0, 2 /* RTLD_NOW */);
+        ok = self && dlsym(self, CPL_UPDATE_BOOL_SYM) ? 1 : 0;
+        if (!ok) clog("settings: no PluginApp::updateModel(unsigned, bool) in HmiMain: the checkboxes say on / off instead");
+    }
+    return ok;
+#endif
+}
+/* A checkbox: its text (model) and its tick, ticked when on. */
+static void settings_label(void* app, unsigned model, unsigned tick, const char* en, int on) {
     char b[96];
     unsigned n = tr_append(b, 0, sizeof b, en);
-    n = put_cap(b, n, sizeof b, ": ");
-    n = cpl_word_put(b, n, sizeof b, on ? CPL_W_ON : CPL_W_OFF, g_lang);
+    if (!ticks_ok()) {
+        n = put_cap(b, n, sizeof b, ": ");
+        n = cpl_word_put(b, n, sizeof b, on ? CPL_W_ON : CPL_W_OFF, g_lang);
+    }
     b[n] = 0;
     ui(app, model, b);
+    if (ticks_ok()) ui(app, tick, on ? "1" : "0");
 }
 static void settings_labels(void* app) {
     if (!app) return;
     char b[48];
     b[tr_append(b, 0, sizeof b, CPL_MSG_BTN_SETTINGS)] = 0;
     ui(app, MODEL_SETTINGS, b);
-    settings_label(app, MODEL_SET_KEEPPIC, CPL_MSG_BTN_KEEPPIC, file_exists(CPL_KEEPPIC_ON));
-    settings_label(app, MODEL_SET_NAV, CPL_MSG_BTN_NAV_OUTSIDE, setting_nav_on());
-    settings_label(app, MODEL_SET_POPUPS, CPL_MSG_BTN_POPUPS, file_exists(CPL_POPUPS_ON));
+    settings_label(app, MODEL_SET_KEEPPIC, MODEL_TICK_KEEPPIC, CPL_MSG_BTN_KEEPPIC, file_exists(CPL_KEEPPIC_ON));
+    settings_label(app, MODEL_SET_NAV, MODEL_TICK_NAV, CPL_MSG_BTN_NAV_OUTSIDE, setting_nav_on());
+    settings_label(app, MODEL_SET_POPUPS, MODEL_TICK_POPUPS, CPL_MSG_BTN_POPUPS, file_exists(CPL_POPUPS_ON));
     b[tr_append(b, 0, sizeof b, CPL_MSG_BTN_CAR)] = 0;
     ui(app, MODEL_CAR, b);
+    menu_send_page(app, MP_SETTINGS);   /* Buttons, Display, Advanced */
 }
 /* keeppic.on: also takes effect at once (otherwise it is read at a display start). */
 static void setting_keeppic() {
@@ -6525,41 +6550,250 @@ static void setting_popups() {
     }
     clog(on ? "settings: CIC messages on (popups.on)" : "settings: CIC messages off (popups.on removed)");
 }
-/* buttons.txt's nav_outside line: stock <-> maps (any other screen set on the stick counts as on, and goes to stock).
-   The whole file is written to buttons.txt.new and renamed over, so a power cut leaves the old file or the new one. */
-static void setting_nav() {
-    static char in[8192], out[8192 + 32];
-    int act = setting_nav_on() ? CPL_ACT_STOCK : CPL_ACT_MAPS;
+/* buttons.txt as the file has it: at most cap - 1 bytes, 0-terminated (no file: empty). Its length; *whole 0 when the file
+   is longer than that (it is then not written back). */
+static unsigned buttons_file_read(char* buf, unsigned cap, int* whole) {
     unsigned len = 0;
     int fd = open(CPL_BUTTONS_TXT, 0 /* O_RDONLY */, 0);
     if (fd >= 0) {
-        while (len + 1 < sizeof in) {
-            int r = read(fd, in + len, (unsigned)(sizeof in - 1 - len));
+        while (len + 1 < cap) {
+            int r = read(fd, buf + len, (unsigned)(cap - 1 - len));
             if (r <= 0) break;
             len += (unsigned)r;
         }
         close(fd);
     }
-    if (len + 1 >= sizeof in) { clog("settings: " CPL_BUTTONS_TXT " too long to edit, NAV setting unchanged"); return; }
-    int n = cpl_buttons_set_line(in, len, "nav_outside", cpl_action_name(act), out, sizeof out);
-    int f = n >= 0 ? open(CPL_BUTTONS_TXT ".new", O_WRONLY | O_CREAT | O_TRUNC, 0644) : -1;
-    int ok = f >= 0 && write(f, out, (unsigned)n) == n;
+    buf[len] = 0;
+    *whole = len + 1 < cap;
+    return len;
+}
+/* path's whole text replaced: written to tmp, then renamed over it, so a power cut leaves the old file or the new one. */
+static int file_replace(const char* path, const char* tmp, const char* text, unsigned n) {
+    int f = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    int ok = f >= 0 && write(f, text, n) == (int)n;
     if (f >= 0) { if (ok) ok = fsync(f) == 0; close(f); }
-    if (ok) ok = rename(CPL_BUTTONS_TXT ".new", CPL_BUTTONS_TXT) == 0;
-    if (!ok) {
-        if (f >= 0) unlink(CPL_BUTTONS_TXT ".new");
-        clog("settings: " CPL_BUTTONS_TXT " could not be written, NAV setting unchanged");
-        return;
+    if (ok) ok = rename(tmp, path) == 0;
+    if (!ok && f >= 0) unlink(tmp);
+    return ok;
+}
+/* buttons.txt's key=... line made key=value (cpl_buttons_set_line), every other line kept: 1 written. */
+static int buttons_file_set(const char* key, const char* value) {
+    static char in[8192], out[8192 + 64];
+    int whole = 0;
+    unsigned len = buttons_file_read(in, sizeof in, &whole);
+    if (!whole) { clog("settings: " CPL_BUTTONS_TXT " too long to edit, unchanged"); return 0; }
+    int n = cpl_buttons_set_line(in, len, key, value, out, sizeof out);
+    if (n < 0 || !file_replace(CPL_BUTTONS_TXT, CPL_BUTTONS_TXT ".new", out, (unsigned)n)) {
+        clog("settings: " CPL_BUTTONS_TXT " could not be written, unchanged");
+        return 0;
     }
-    btn_cfg();                                             /* g_btn_cfg set up */
+    if (g_logs) {
+        char b[112]; unsigned k = put_str(b, 0, "settings: " CPL_BUTTONS_TXT " ");
+        k = put_cap(b, k, sizeof b, key); k = put_cap(b, k, sizeof b, "="); k = put_cap(b, k, sizeof b, value); b[k] = 0;
+        clog(b);
+    }
+    return 1;
+}
+/* nav_outside is act in the file now (or, act stock, there is no file): it counts at once, also in a session. */
+static void nav_outside_now(int act) {
+    if (!g_btn_loaded) buttons_load();                     /* the rest as buttons.txt says, not the defaults */
     g_btn_cfg.nav_outside = (unsigned char)act;
-    clog(act != CPL_ACT_STOCK ? "settings: NAV opens CarPlay on (buttons.txt nav_outside=maps)"
-                              : "settings: NAV opens CarPlay off (buttons.txt nav_outside=stock)");
     if (act != CPL_ACT_STOCK && g_tk.appmgr_ok) mm_install();   /* other screens: now (or at the next Connect) */
     if (!mm_wanted()) mm_restore();                        /* TEL may still want the hook */
     if (act != CPL_ACT_STOCK && !g_tk.slot)
         clog("settings: no hardkey hook (every iDrive hardkey stock at start): NAV opens CarPlay after the next start");
 }
+/* buttons.txt's nav_outside line set to act (stock or a CarPlay screen) and used at once. 1 done. */
+static int setting_nav_to(int act) {
+    if (!buttons_file_set("nav_outside", cpl_action_name(act))) { clog("settings: NAV setting unchanged"); return 0; }
+    nav_outside_now(act);
+    clog(act != CPL_ACT_STOCK ? "settings: NAV opens CarPlay on" : "settings: NAV opens CarPlay off (nav_outside=stock)");
+    return 1;
+}
+/* The Settings page's "NAV opens CarPlay": stock <-> maps (any other screen set on the stick or on the NAV outside
+   CarPlay page counts as on, and goes to stock). */
+static void setting_nav() { setting_nav_to(setting_nav_on() ? CPL_ACT_STOCK : CPL_ACT_MAPS); }
+
+/* ---------------- the settings menus (settings_menu.h; CPPlugin.xml states 70..80) ---------------- */
+/* Under Settings: Buttons, Display and Advanced, each with pages of its own. cicplay_hmi_menu does what a button does,
+   sends its page's texts again and, for a button that leads to a page, that page's texts before it opens it. The texts
+   show what the files say now (read again for every page sent), so a stick install's values show as they are. HMI
+   thread, as every other page button. */
+static int g_menu_note[MP_COUNT];                    /* MN_* under each page's buttons; MN_PAGE when it is opened */
+static MenuReset g_menu_reset;
+static const char* const kMenuSwitchFile[MENU_SW_COUNT] = {CPL_NOSVS_ON, CPL_CARSURVEY_ON};
+static unsigned menu_tr(char* out, unsigned len, unsigned cap, const char* en) { return tr_append(out, len, cap, en); }
+static int menu_file_number(const char* path, int (*of)(const char*, int)) {
+    char t[16]; int f = open(path, 0 /* O_RDONLY */), n = f < 0 ? 0 : read(f, t, sizeof t);
+    if (f >= 0) close(f);
+    return of(t, n < 0 ? 0 : n);
+}
+/* What page's texts need: buttons.txt for the button pages, the display files for the display pages. */
+static void menu_state(MenuState* st, CplButtonConfig* cfg, int page, char* on, char* off, unsigned cap) {
+    cpl_buttons_defaults(cfg);
+    if (page == MP_IDRIVE || page == MP_WHEEL || page == MP_NAVOUT) {
+        static char buf[8192];
+        int whole = 0;
+        unsigned len = buttons_file_read(buf, sizeof buf, &whole);
+        if (len) cpl_buttons_parse(buf, len, cfg, 0, 0, 0);
+    }
+    st->btn = cfg;
+    int disp = page == MP_DISPLAY || page == MP_FPS || page == MP_DRIVE;
+    st->fps = disp ? menu_file_number(CPL_FPS_TXT, &menu_fps_of) : CPL_FPS;
+    st->drive = disp ? menu_file_number(CPL_DRIVE_TXT, &menu_drive_of) : 0;
+    for (int i = 0; i < MENU_SW_COUNT; ++i) st->sw[i] = page == MP_SWITCHES && file_exists(kMenuSwitchFile[i]);
+    st->reset_armed = menu_reset_shown(&g_menu_reset, mono_ms());
+    st->ticks = ticks_ok();
+    on[cpl_word_put(on, 0, cap, CPL_W_ON, g_lang)] = 0;
+    off[cpl_word_put(off, 0, cap, CPL_W_OFF, g_lang)] = 0;
+    st->on = on; st->off = off;
+}
+/* An About line's value, after its "Name: ". */
+static unsigned menu_about(char* b, unsigned n, unsigned cap, int which) {
+    static const char kLangCode[CPL_LANGS][3] = {"en", "de", "fr", "it", "es", "nl", "pt", "pl"};
+    switch (which) {
+    case MA_VERSION: return put_cap(b, n, cap, CPL_VERSION);
+    case MA_HMIMAIN: {
+        const IbaProfile* pr = iba_profile_select();
+        return pr ? put_cap(b, n, cap, pr->name) : tr_append(b, n, cap, CPL_MSG_INFO_NOT_SUPPORTED);
+    }
+    case MA_CERT:
+        return tr_append(b, n, cap, file_exists(CPL_MFI_DIR "/certificate.p7b") && file_exists(CPL_MFI_DIR "/identity.pk8")
+                                        ? CPL_MSG_INFO_INSTALLED : CPL_MSG_INFO_MISSING);
+    case MA_NAME: {
+        char name[32];
+#ifdef CPL_HMI_HOST_TEST
+        copy_str(name, CPL_NAME, sizeof name);
+#else
+        cpl_name_read(CPL_NAME_TXT, CPL_NAME, name, sizeof name);
+#endif
+        return put_cap(b, n, cap, name);
+    }
+    default: {   /* MA_LANG */
+        int cic = g_cic_lang;
+        if (!cic) return put_cap(b, n, cap, "--");
+        n = put_cap(b, n, cap, kLangCode[g_lang >= 0 && g_lang < CPL_LANGS ? g_lang : 0]);
+        char t[16]; unsigned k = put_str(t, 0, " ("); k = put_int(t, k, cic); k = put_str(t, k, ")"); t[k] = 0;
+        return put_cap(b, n, cap, t);
+    }
+    }
+}
+/* A Diagnostics line's value, after its "Name: ": what libcicplay says now. */
+static unsigned menu_diag(char* b, unsigned n, unsigned cap, int which) {
+    static const unsigned char kAuto[7] = {CPL_W_WAIT, CPL_W_ON, CPL_W_OFF, CPL_W_CRASH, CPL_W_NO_HMI, CPL_W_NO_USB, CPL_W_PAUSE};
+    char t[160];
+    switch (which) {
+    case MD_CARPLAY:
+        if (!g_cp_busy || !g_cp_busy() || !g_cp_status) return tr_append(b, n, cap, CPL_MSG_DIAG_NOT_RUNNING);
+        snap(g_cp_status(), t, sizeof t);
+        return tr_status_part(b, n, cap, t);
+    case MD_PICTURE: return g_cp_l1_state ? tr_append(b, n, cap, menu_l1_en(g_cp_l1_state())) : put_cap(b, n, cap, "--");
+    case MD_SOUND: return g_cp_audio_state ? tr_append(b, n, cap, menu_audio_en(g_cp_audio_state())) : put_cap(b, n, cap, "--");
+    case MD_CALL: return g_cp_call_state ? tr_append(b, n, cap, menu_call_en(g_cp_call_state())) : put_cap(b, n, cap, "--");
+    case MD_AUTO: { int a = g_ao_state; return cpl_word_put(b, n, cap, kAuto[a >= 0 && a < 7 ? a : 0], g_lang); }
+    default:   /* MD_LAST */
+        if (g_cp_result) snap(g_cp_result(), t, sizeof t); else t[0] = 0;
+        return t[0] ? tr_status_part(b, n, cap, t) : put_cap(b, n, cap, "--");
+    }
+}
+/* Every text of page (one of MP_*, or MP_SETTINGS: only the menus' own buttons there). */
+static void menu_send_page(void* app, int page) {
+    if (!app) return;
+    CplButtonConfig cfg; MenuState st; char on[24], off[24];
+    menu_state(&st, &cfg, page, on, off, sizeof on);
+    for (unsigned i = 0; i < MENU_ITEMS; ++i) {
+        const MenuItem* it = &kMenuItems[i];
+        if (it->page != page) continue;
+        char b[192];
+        unsigned n = menu_label(b, sizeof b, it, &st, &menu_tr);
+        if (it->kind == MK_ABOUT) n = menu_about(b, n, sizeof b, it->arg);
+        else if (it->kind == MK_DIAG) n = menu_diag(b, n, sizeof b, it->arg);
+        b[n] = 0;
+        ui(app, it->model, b);
+        if (it->tick && st.ticks) ui(app, it->tick, menu_ticked(it, &st) ? "1" : "0");
+    }
+    if (page < MP_COUNT && kMenuPages[page].line) {
+        char b[160];
+        b[tr_append(b, 0, sizeof b, menu_note_en(page, g_menu_note[page]))] = 0;
+        ui(app, kMenuPages[page].line, b);
+    }
+}
+/* A key of buttons.txt (kMenuKeys[k]): on to its next action. MN_* for the page's line. */
+static int menu_press_key(int k) {
+    static char buf[8192];
+    CplButtonConfig cfg; int whole = 0, passed = 0;
+    unsigned len = buttons_file_read(buf, sizeof buf, &whole);
+    cpl_buttons_parse(buf, len, &cfg, 0, 0, 0);
+    int act = menu_key_next(&cfg, k, &passed);
+    if (act < 0) { clog("settings: no other action for this key (one key must lead to the CIC menu)"); return MN_NEED_EXIT; }
+    if (!buttons_file_set(cpl_button_name(kMenuKeys[k].btn), cpl_action_name(act))) return MN_NOT_SAVED;
+    return passed ? MN_NEED_EXIT : MN_PAGE;
+}
+/* buttons.txt mfl_wheel_inverted (0 <-> 1) or call_list (on <-> off), turned over. */
+static int menu_press_flag(int kind) {
+    static char buf[8192];
+    CplButtonConfig cfg; int whole = 0;
+    unsigned len = buttons_file_read(buf, sizeof buf, &whole);
+    cpl_buttons_parse(buf, len, &cfg, 0, 0, 0);
+    int ok = kind == MK_WHEEL_DIR ? buttons_file_set("mfl_wheel_inverted", cfg.mfl_wheel_inverted ? "0" : "1")
+                                  : buttons_file_set("call_list", cfg.call_list ? "off" : "on");
+    return ok ? MN_PAGE : MN_NOT_SAVED;
+}
+/* maxfps.txt or drive.txt: the number v. */
+static int menu_press_number(const char* path, const char* tmp, int v, const char* what) {
+    char t[8]; int n = menu_number_text(t, v);
+    if (!file_replace(path, tmp, t, (unsigned)n)) { clog(what); clog("settings: ^ could not be written, unchanged"); return MN_NOT_SAVED; }
+    clog_val(what, v);
+    return MN_PAGE;
+}
+static int menu_press_switch(int which) {
+    const char* f = kMenuSwitchFile[which];
+    int on = !file_exists(f);
+    char b[96]; unsigned k = put_str(b, 0, on ? "settings: switch on: " : "settings: switch off: "); k = put_cap(b, k, sizeof b, f); b[k] = 0;
+    if (on ? !touch(f, 1) : unlink(f) != 0) { clog(b); clog("settings: ^ could not be changed"); return MN_NOT_SAVED; }
+    clog(b);
+    return MN_PAGE;
+}
+/* Buttons to defaults: buttons.txt put aside (buttons.txt.bak, which a stick's buttons.txt or renaming it back
+   undoes); every key as cpl_buttons_defaults says from the next Connect, nav_outside (stock) at once. */
+static int menu_press_reset() {
+    if (!menu_reset_press(&g_menu_reset, mono_ms())) return MN_BLANK;
+    if (file_exists(CPL_BUTTONS_TXT) && rename(CPL_BUTTONS_TXT, CPL_BUTTONS_TXT ".bak") != 0) {
+        clog("settings: " CPL_BUTTONS_TXT " could not be put aside, buttons unchanged");
+        return MN_NOT_SAVED;
+    }
+    nav_outside_now(CPL_ACT_STOCK);
+    clog("settings: buttons to defaults (" CPL_BUTTONS_TXT " -> buttons.txt.bak)");
+    return MN_RESET_DONE;
+}
+static void menu_press(void* app, const MenuItem* it) {
+    int note = MN_PAGE;
+    switch (it->kind) {
+    case MK_OPEN:
+        g_menu_note[it->arg] = MN_PAGE;
+        if (it->arg == MP_ADVANCED) g_menu_reset.armed = 0;
+        menu_send_page(app, it->arg);
+        host_trigger(app, kMenuPages[it->arg].event);
+        clog_val("settings: menu page opened (settings_menu.h MP_*)", it->arg);
+        return;
+    case MK_KEY: note = menu_press_key(it->arg); break;
+    case MK_WHEEL_DIR: case MK_CALL_LIST: note = menu_press_flag(it->kind); break;
+    case MK_NAVOUT: note = setting_nav_to(it->arg) ? MN_PAGE : MN_NOT_SAVED; break;
+    case MK_FPS: note = menu_press_number(CPL_FPS_TXT, CPL_FPS_TXT ".new", it->arg, "settings: frame rate (maxfps.txt)"); break;
+    case MK_DRIVE:
+        note = menu_press_number(CPL_DRIVE_TXT, CPL_DRIVE_TXT ".new", it->arg, "settings: driver's side (drive.txt, 0 LHD 1 RHD)");
+        break;
+    case MK_SWITCH: note = menu_press_switch(it->arg); break;
+    case MK_RESET: note = menu_press_reset(); break;
+    default: break;   /* MK_ABOUT, MK_DIAG: sent again below */
+    }
+    if (it->page < MP_COUNT) g_menu_note[it->page] = note;
+    menu_send_page(app, it->page);
+    /* Values shown a page up, for BACK: Display's frame rate and driver's side, the Settings page's NAV opens CarPlay. */
+    if (it->kind == MK_FPS || it->kind == MK_DRIVE) menu_send_page(app, MP_DISPLAY);
+    if (it->kind == MK_NAVOUT || (it->kind == MK_RESET && note == MN_RESET_DONE)) settings_labels(app);
+}
+
 static void hmi_on_auto(void* app) {
     int s = g_ao_state;
     int is_off = s == AO_WAIT ? file_exists(CPL_AUTO_OFF) || file_exists(CPL_AUTO_MARK)
@@ -6743,6 +6977,7 @@ extern "C" const cpl_hmi_ops* cicplay_hmi_bind(const cpl_hmi_host* host) {
 /* The CIC's mmi.language number. On a change the settings line and the newest status line go out again. */
 extern "C" void cicplay_hmi_lang(int cic_lang) {
     int lang = cpl_lang_from_cic(cic_lang);
+    g_cic_lang = cic_lang;
     if (lang == g_lang) return;
     g_lang = lang;
     clog_val("texts: page language (0 en, 1 de, 2 fr, 3 it, 4 es, 5 nl, 6 pt, 7 pl)", lang);
@@ -6759,6 +6994,14 @@ extern "C" void cicplay_hmi_lang(int cic_lang) {
 extern "C" void cicplay_hmi_status(void* app, const char* en) {
     if (app) ui(app, MODEL_STATUS, en);
     else status_remember(en);
+}
+
+/* A button of the settings menus was pressed (settings_menu.h: action MENU_ACTION_FIRST..MENU_ACTION_LAST). HMI thread. */
+extern "C" void cicplay_hmi_menu(void* app, int action) {
+    const MenuItem* it = menu_item(action);
+    if (!app) app = g_app;
+    if (!it || !app) { clog_val("settings: menu action not known", action); return; }
+    menu_press(app, it);
 }
 
 /* A button on the Settings page was pressed: which 0 = "Radio with CarPlay" (button 28), 1 = "NAV opens CarPlay"
