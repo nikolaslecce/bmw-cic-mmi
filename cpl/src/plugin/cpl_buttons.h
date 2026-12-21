@@ -25,8 +25,9 @@
  *   knob_press=select
  *   back=back
  *   tilt_up=pan (tilt_down, tilt_left, tilt_right)
- *   call_list=on           (off: the steering wheel's skip always does what mfl_skip says; on: after mfl_tel=call has
- *                           opened CarPlay's Phone list, skip moves through it and the call button dials, call_list.h)
+ *   call_list=on           (off: the steering wheel's skip always does what mfl_skip says; on: after mfl_tel=call or
+ *                           tel=phone has opened CarPlay's Phone list, skip moves through it and the call button dials,
+ *                           call_list.h)
  *
  * An input with two directions (mfl_skip, panel_skip, mfl_wheel, knob) takes a pair action; each of its directions can
  * also be set on its own (mfl_wheel_up=..., see cpl_button_dir_action) to any single-button action.
