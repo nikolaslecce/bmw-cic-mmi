@@ -599,11 +599,11 @@ static void key_event(int focus, const unsigned* values, unsigned valid) {
 /* Visibility of page 410 (component 410, event 11, parameter 23 = bool visible).
  * Emitted by CAbstractContainer::onContainerVisible on both B1009 (1-byte Parcel) and B1107 (Map Variant 19),
  * and NOT withheld on B1107 while videoBuildUp is blocked (unlike event 1 focus). */
-static void nav_note_cp_app();
+static void cp_note_app();
 static void visible_event(int vis) {
     if (g_logs) clog_val("page 410 visible (-1 not known)", vis);
     if (vis < 0) return;
-    if (vis) nav_note_cp_app();
+    if (vis) cp_note_app();
     if (!vis) { tilt_release("page hidden"); tui_keys_release("page hidden"); }
     if (cam_page_event(vis, 1)) return;
     if (g_live_disp) {
@@ -630,7 +630,7 @@ static void visible_event(int vis) {
 #include "car_data.h"
 #include "conn_bar.h"
 #include "tui_key_scan.h"
-#include "nav_key_scan.h"
+#include "hk_scan.h"
 #include "cpl_buttons.h"
 #include "call_list.h"
 #include "hsct_resolve.h"
@@ -1754,8 +1754,8 @@ enum { JOB_CONNECT_AUTO = 1, JOB_VOICE = 2 /* only a tick: voice_tick() runs in 
        JOB_PREP = 8 /* the display start's steps that need nothing of the phone, during its handshake (display_prep) */,
        JOB_SRC_APP = 16 /* after the stock RADIO key: read which application HmiMain switched to (src_app_job) */,
        JOB_SRC_BACK = 32 /* page 410 shown again right after it: that application set again (src_back_job) */,
-       JOB_CALL_OPEN = 64 /* the call button let go outside CarPlay: CarPlay's page (nav_outside_open) */ };
-static void nav_outside_open();
+       JOB_CALL_OPEN = 64 /* the call button let go outside CarPlay: CarPlay's page (cp_page_open) */ };
+static void cp_page_open();
 static int g_hmi_jobs = 0;
 static char g_auto_text[160];
 static AutoPlayer g_auto_player;
@@ -2403,7 +2403,7 @@ static void auto_tick(void* app) {
     if ((jobs & JOB_CIC_HOME) && g_live_disp && !g_cam) tui_go_cic_home("mfl -> CIC Home");
     if (jobs & JOB_SRC_APP) src_app_job();
     if (jobs & JOB_SRC_BACK) src_back_job();
-    if ((jobs & JOB_CALL_OPEN) && !g_live_disp) nav_outside_open();
+    if ((jobs & JOB_CALL_OPEN) && !g_live_disp) cp_page_open();
     NativeBackend b(app); long now = mono_ms();
     /* The worker gave up waiting for this job, but it runs now: perform a normal close (hide, reap, release) with a
        worker again so cicaalive and audio are not left held. */
@@ -3492,6 +3492,17 @@ static void call_list_key_stop() {
     cpl_call_list_stop(&g_cl, CPL_CL_KEY);
     call_list_note();
 }
+/* Button btn (the wheel's telephone button or the iDrive's TEL) has just asked the phone for its Phone app. */
+static void call_list_begin(int btn) {
+    if (!cpl_call_list_may_start(btn_cfg(), btn)) return;
+    cpl_call_list_start(&g_cl, mono_ms());
+    clog("call list: on (skip scrolls, call dials)");
+}
+/* The iDrive's TEL opens CarPlay's Phone app (tel=phone, its default, or tel=call). */
+static int tel_opens_phone() {
+    int a = (int)btn_cfg()->action[CPL_BTN_TEL];
+    return a == CPL_ACT_PHONE || a == CPL_ACT_CALL;
+}
 static int dir_ready(int pair, int source);                /* below, beside the steering-wheel buttons */
 static void key_send(int which, int v);
 static int key_hook(int which, void* self, void* msg) {
@@ -4271,10 +4282,7 @@ static void btn_press_act(MflBtnState* st, int act, const char* tag) {
             int rc = g_cp_input(CICPLAY_IN_REQUEST_UI, CPL_UI_PHONE, 0);
             clog_btn_action(tag, "phone", out ? "outside CarPlay (its page on the release)" : "", rc);
             st->outside_armed = out;
-            if (rc == 0 && st == &g_tel && cpl_call_list_may_start(btn_cfg())) {
-                cpl_call_list_start(&g_cl, mono_ms());
-                clog("call list: on (skip scrolls, call dials)");
-            }
+            if (rc == 0 && st == &g_tel) call_list_begin(CPL_BTN_MFL_TEL);
         }
         return;
     }
@@ -4311,7 +4319,7 @@ static void mfl_btn_up(MflBtnState* st, const char* tag) {
         else if (!hmi_post(JOB_CIC_HOME)) clog("[cpl.buttons.drop] mfl cic_home: executor not woken");
     }
     if (do_open) {
-        if (here) nav_outside_open();
+        if (here) cp_page_open();
         else if (!hmi_post(JOB_CALL_OPEN)) clog("[cpl.buttons.drop] call outside CarPlay: executor not woken");
     }
 }
@@ -4558,30 +4566,34 @@ struct TuiKeyState {
     unsigned long* slot;
     unsigned long get_appmgr;
     unsigned long appmgr_vptr;
-    unsigned long set_fn;    /* HmiMain's setActiveApp (vtable +0x14) as checked, also while nav_mm's hook is in it */
-    unsigned long ctrl_ev;   /* CHmiMainMenuL6::controllerEvent, for nav_key_scan */
+    unsigned long set_fn;    /* HmiMain's setActiveApp (vtable +0x14) as checked, also while mm_set_hook is in it */
+    unsigned long ctrl_ev;   /* CHmiMainMenuL6::controllerEvent, for hk_key_scan */
     int appmgr_ok;
 };
 struct TuiKeySlot {
     int swallowed;       /* press consumed by CarPlay (also consume release) */
     int held_btn_p1;     /* AP_BUTTON_* + 1 sent down, 0 = none */
     int cic_home_armed;  /* fire tui_go_cic_home() on release */
-    int outside_armed;   /* nav_outside: open CarPlay's page on release */
+    int outside_armed;   /* nav_outside, TEL outside CarPlay: open CarPlay's page on release */
 };
 static TuiKeyState g_tk;
 static TuiKeySlot g_tui_slots[CPL_BTN_TUI_COUNT];
-/* nav_outside from the main menu (nav_mm_*, after tui_key_restore). */
-static int nav_mm_set_hook(void* self, int app);
-struct NavMmState {
-    unsigned long orig;               /* what the entry held (HmiMain's setActiveApp); kept after restore */
-    unsigned long* slot;              /* _ZTV22CHmiApplicationManager + 0x1c while hooked */
-    unsigned long ra[NAV_MAX_SITES];  /* return addresses of the NAV function's setActiveApp calls */
-    int app[NAV_MAX_SITES];           /* the application each one opens */
-    int nsites, scanned;
+/* TEL and NAV on the CIC's own screens (mm_*, after tui_key_restore): one hook on CHmiApplicationManager's setActiveApp
+ * entry for both keys; the call's return address says which key's function made it (hk_scan.h). */
+enum { MM_TEL = 0, MM_NAV = 1, MM_KEYS = 2 };
+static int mm_set_hook(void* self, int app);
+struct MmState {
+    unsigned long orig;                       /* what the entry held (HmiMain's setActiveApp); kept after restore */
+    unsigned long* slot;                      /* _ZTV22CHmiApplicationManager + 0x1c while hooked */
+    unsigned long ra[MM_KEYS][HK_MAX_SITES];  /* return addresses of each key function's setActiveApp calls */
+    int app[MM_KEYS][HK_MAX_SITES];           /* the application each one opens */
+    int nsites[MM_KEYS], scanned;
 };
-static NavMmState g_nm;
-static volatile long g_nm_last_ms = 0;  /* mono_ms of the last NAV taken from the main menu, 0 none */
+static MmState g_mm;
+static volatile long g_nm_last_ms = 0;  /* mono_ms of the last NAV taken from a CIC screen, 0 none */
 static volatile long g_nm_eat_ms = 0;   /* same, until NAV's release: its repeats and release are not CarPlay's */
+static volatile long g_tm_last_ms = 0;  /* the same two for TEL */
+static volatile long g_tm_eat_ms = 0;
 static int g_tk_appmgr_ready() { return g_tk.appmgr_ok; }
 static void tui_keys_release(const char* why) {
     page_keys_release(why);
@@ -4632,7 +4644,7 @@ static unsigned long tui_appmgr_fn(void** mgr_out, unsigned word) {
     typedef void* (*GetAppMgr)();
     void* mgr = ((GetAppMgr)g_tk.get_appmgr)();
     if (!mgr || *(unsigned long*)mgr != g_tk.appmgr_vptr) return 0;
-    /* word 5: HmiMain's own setActiveApp; the vtable entry holds nav_mm's hook while nav_outside is on. */
+    /* word 5: HmiMain's own setActiveApp; the vtable entry holds mm_set_hook while a session runs. */
     unsigned long fn = word == 5 ? g_tk.set_fn : ((const unsigned long*)g_tk.appmgr_vptr)[word];
     if (!tui_code_ptr(fn)) return 0;
     *mgr_out = mgr;
@@ -4687,45 +4699,30 @@ static void src_back_job() {
     typedef void (*SetActiveApp)(void*, int);
     ((SetActiveApp)fn)(mgr, want);
 }
-/* nav_outside. CarPlay's CIC application (CHmiApplicationManager word 15, the active one, as cam_app reads it): noted
- * each time page 410 becomes visible, -1 until then. */
+/* CarPlay's CIC application (HmiMain's active one when page 410 became visible), -1 until then. */
 static int g_cp_app_id = -1;
-/* The application manager if it checks out (and its setActiveApp in *set_fn), else 0. */
-static void* tui_appmgr(unsigned long* set_fn) {
-    if (!g_tk.appmgr_ok || !g_tk.get_appmgr || !g_tk.appmgr_vptr) return 0;
-    typedef void* (*GetAppMgr)();
-    void* mgr = ((GetAppMgr)g_tk.get_appmgr)();
-    if (!mgr || *(unsigned long*)mgr != g_tk.appmgr_vptr) return 0;
-    if (set_fn) {
-        *set_fn = g_tk.set_fn;              /* HmiMain's, not nav_mm's hook */
-        if (!tui_code_ptr(*set_fn)) return 0;
-    }
-    return mgr;
-}
-static void nav_note_cp_app() {
-    void* mgr = tui_appmgr(0);
-    if (!mgr) return;
-    int app = (int)((unsigned long*)mgr)[15];
+static void cp_note_app() {
+    int app = tui_active_app();
+    /* not the main menu, not a camera view (11..13, cam_view_mem) */
     if (app < 0 || app == CIC_APP_MAINMENU || (app >= 11 && app <= 13) || app == g_cp_app_id) return;
     g_cp_app_id = app;
-    clog_val("nav_outside: CarPlay's CIC application", app);
+    clog_val("CarPlay's CIC application", app);
 }
-/* HMI thread, NAV released (nav_outside, CarPlay running but not on screen; the phone was asked for the screen on the
- * press): CarPlay's application in front if it is known and not already, then page 410 (EVENT_OPEN_CP, held back
- * over a camera view). The page's visibility then resumes the display (visible_event). */
-static void nav_outside_open() {
-    unsigned long fn = 0;
-    void* mgr = tui_appmgr(&fn);
-    int app = mgr ? (int)((unsigned long*)mgr)[15] : -1;
-    clog_val("nav_outside: active CIC application", app);
+/* HMI thread, CarPlay's page from another screen (the call button, TEL or NAV's nav_outside outside CarPlay; the phone
+ * was asked for its screen on the press): CarPlay's application in front if it is known and not already, then page 410
+ * (EVENT_OPEN_CP, held back over a camera view). The page's visibility then resumes the display (visible_event). */
+static void cp_page_open() {
+    void* mgr; unsigned long fn = tui_appmgr_fn(&mgr, 5);
+    int app = tui_active_app();
+    clog_val("CarPlay's page from another screen: active CIC application", app);
     if (!g_live_user) g_focus_left = 1;
-    if (mgr && g_cp_app_id >= 0 && app != g_cp_app_id) {
+    if (fn && g_cp_app_id >= 0 && app != g_cp_app_id) {
         typedef void (*SetActiveApp)(void*, int);
-        clog_val("nav_outside: setActiveApp", g_cp_app_id);
+        clog_val("CarPlay's page from another screen: setActiveApp", g_cp_app_id);
         ((SetActiveApp)fn)(mgr, g_cp_app_id);
     }
     cam_event(g_app, EVENT_OPEN_CP);
-    clog("nav_outside: CarPlay page asked for (EVENT_OPEN_CP)");
+    clog("CarPlay's page from another screen: asked for (EVENT_OPEN_CP)");
 }
 /* popups.on: while page 410 is shown it asks HmiMain for TERMINALUI_FULLSCREEN, the stock TUI's whole-screen mode, so
  * the desktop puts no level column and title beside it. CPeerL6ToolTUIBackground is CPeerL6ToolBackground plus four
@@ -4918,13 +4915,17 @@ static void fs_visible(int vis) {
     else if (vis == 0 && g_fs.on) fs_request(0);
 }
 static int tui_key_hook(void* self, unsigned key, int pressed, int is_long, int* steps) {
-    if (pressed) call_list_key_stop();
     unsigned k = key & 0xffffu;
     int btn = cpl_button_from_tui_key(k);
+    if (btn == CPL_BTN_TEL && g_tm_eat_ms) {               /* TEL opened CarPlay from a CIC screen (tel_mm_take) */
+        if ((unsigned long)(mono_ms() - g_tm_eat_ms) < 3000UL) { if (!pressed) g_tm_eat_ms = 0; return 1; }
+        g_tm_eat_ms = 0;
+    }
+    if (pressed) call_list_key_stop();
     if (btn < 0) return ((TuiKeyFn)g_tk.orig)(self, key, pressed, is_long, steps);
     TuiKeySlot& sl = g_tui_slots[btn];
     const char* bname = cpl_button_name(btn);
-    if (btn == CPL_BTN_NAV && g_nm_eat_ms) {               /* NAV opened CarPlay from the main menu (nav_mm_take) */
+    if (btn == CPL_BTN_NAV && g_nm_eat_ms) {               /* NAV opened CarPlay from a CIC screen (nav_mm_take) */
         if ((unsigned long)(mono_ms() - g_nm_eat_ms) < 3000UL) { if (!pressed) g_nm_eat_ms = 0; return 1; }
         g_nm_eat_ms = 0;
     }
@@ -4942,18 +4943,21 @@ static int tui_key_hook(void* self, unsigned key, int pressed, int is_long, int*
             char why[48]; unsigned n = put_str(why, 0, bname); n = put_str(why, n, " -> CIC Home"); why[n] = 0;
             tui_go_cic_home(why);
         }
-        if (do_outside) nav_outside_open();
+        if (do_outside) cp_page_open();
         return 1;
     }
     if (sl.swallowed) return 1;                            /* ignore long-press repeats while held */
-    /* nav_outside: NAV with a CarPlay session running but CarPlay not on screen (and no camera view) -> that CarPlay
-       screen: the phone is asked for it now, CarPlay's page is opened on the release. */
-    int out = btn == CPL_BTN_NAV ? (int)btn_cfg()->nav_outside : CPL_ACT_STOCK;
+    /* NAV (nav_outside) and TEL (CarPlay's Phone list) with a CarPlay session running but CarPlay not on screen
+       (CarPlay's other pages; the CIC's own screens go through mm_set_hook) and no camera view -> that CarPlay screen:
+       the phone is asked for it now, CarPlay's page is opened on the release. */
+    int out = btn == CPL_BTN_NAV ? (int)btn_cfg()->nav_outside
+            : btn == CPL_BTN_TEL && tel_opens_phone() ? (int)CPL_ACT_PHONE : (int)CPL_ACT_STOCK;
     if (out != CPL_ACT_STOCK && !g_live_disp && !g_cam && !cam_view() && g_cp_input && g_app && voice_session()) {
         int ui = btn_action_ui(out);
         int rc = ui >= 0 ? g_cp_input(CICPLAY_IN_REQUEST_UI, ui, 0) : -1;
         sl.swallowed = 1; sl.outside_armed = 1;
         clog_btn_action(bname, cpl_action_name(out), "outside CarPlay (its page on the release)", rc);
+        if (rc == 0 && btn == CPL_BTN_TEL) call_list_begin(CPL_BTN_TEL);
         return 1;
     }
     int act = cpl_button_effective_tui(btn_cfg(), btn, g_tk.appmgr_ok);
@@ -4997,6 +5001,7 @@ static int tui_key_hook(void* self, unsigned key, int pressed, int is_long, int*
         sl.swallowed = 1;
         int rc = g_cp_input(CICPLAY_IN_REQUEST_UI, CPL_UI_PHONE, 0);
         clog_btn_action(bname, "phone", "", rc);
+        if (rc == 0 && btn == CPL_BTN_TEL) call_list_begin(CPL_BTN_TEL);
         return 1;
     }
     if (act == CPL_ACT_KNOB_RIGHT || act == CPL_ACT_KNOB_LEFT) {          /* one step a press */
@@ -5010,6 +5015,7 @@ static int tui_key_hook(void* self, unsigned key, int pressed, int is_long, int*
         sl.swallowed = 1;
         int rc = g_cp_input(CICPLAY_IN_REQUEST_UI, ui_id, 0);
         clog_btn_action(bname, cpl_action_name(act), "", rc);
+        if (rc == 0 && btn == CPL_BTN_TEL && act == CPL_ACT_PHONE) call_list_begin(CPL_BTN_TEL);
         return 1;
     }
     int hid = btn_action_hid(act);
@@ -5040,7 +5046,7 @@ static void tui_key_install(void* self) {
             void* mgr = ((GetAppMgr)get_inst)();
             appmgr_vptr = (unsigned long)(appvt + 2);
             unsigned long cur = appvt[7];
-            if (cur == (unsigned long)&nav_mm_set_hook) cur = g_nm.orig;   /* nav_mm's hook still in the entry */
+            if (cur == (unsigned long)&mm_set_hook) cur = g_mm.orig;   /* the main-menu hook still in the entry */
             set_fn = mgr && *(unsigned long*)mgr == appmgr_vptr ? cur : 0;
             if (tui_code_ptr(set_fn)) appmgr_ok = 1;
             else {
@@ -5095,101 +5101,130 @@ static void tui_key_restore() {
     }
     tui_keys_release("session end");
 }
-/* nav_outside from the main menu. NAV on any iDrive screen but CarPlay's own page never reaches the TerminalUI hook:
- * CHmiMainMenuL6's NAV hardkey function opens the navigation with setActiveApp(4 or 2) (nav_key_scan.h). While a
- * session runs, CHmiApplicationManager's setActiveApp entry (vtable +0x14) holds nav_mm_set_hook. A call that returns
- * into that function, with nav_outside set, a CarPlay session running but not on screen, no camera view and the
- * native navigation not already in front, asks the phone for the nav_outside screen and brings CarPlay's page up
- * instead (nav_outside_open: setActiveApp(CarPlay's application), page 410). Every other call goes to HmiMain's
- * setActiveApp unchanged. Sites not found exactly, or the entry not HmiMain's: no hook, NAV stays stock. */
-#define NAV_MM_WINDOW 0x4000UL  /* nav_key_scan reads controllerEvent +- 16 KiB (switch -0x544, NAV function +0x1dde
-                                   on B1107) */
+/* TEL and NAV on the CIC's own screens. There a hardkey never reaches the TerminalUI hook: CHmiMainMenuL6's hardkey
+ * function opens its application with setActiveApp (hk_scan.h): TEL the BMW phone (3), NAV the navigation (4 or 2).
+ * While a session runs, CHmiApplicationManager's setActiveApp entry (vtable +0x14) holds mm_set_hook, for both keys.
+ * A call that returns into one of those functions, with a CarPlay session running but not on screen and no camera
+ * view, is taken: TEL (tel=phone or call) asks the phone for its Phone app, list mode as from the call button; NAV
+ * (nav_outside set, the native navigation not already in front) for the nav_outside screen. CarPlay's page comes up
+ * instead (cp_page_open). Every other call goes to HmiMain's setActiveApp unchanged. A key whose sites are not found
+ * exactly stays stock; with neither found, or the entry not HmiMain's, nothing is hooked. */
+#define MM_WINDOW 0x4000UL  /* hk_key_scan reads controllerEvent +- 16 KiB (switch -0x544, TEL function +0x1e08, NAV
+                               function +0x1dde on B1107) */
+static const unsigned kMmKey[MM_KEYS] = {CIC_KEY_TEL, CIC_KEY_NAV};
+static const char* const kMmName[MM_KEYS] = {"TEL", "NAV"};
+/* Whether a key wants the hook: TEL set to open CarPlay's Phone, or NAV's nav_outside set. */
+static int mm_wanted() { return tel_opens_phone() || btn_cfg()->nav_outside != CPL_ACT_STOCK; }
 static int nav_mm_take(void* self, int app) {
     int out = (int)btn_cfg()->nav_outside;
     if (out == CPL_ACT_STOCK) return 0;
     if (!g_tk.appmgr_vptr || *(unsigned long*)self != g_tk.appmgr_vptr) return 0;
     int cur = (int)((unsigned long*)self)[15];
     if (g_logs) {
-        char b[96]; unsigned n = put_str(b, 0, "nav_outside (main menu): NAV opens application ");
+        char b[96]; unsigned n = put_str(b, 0, "nav_outside (CIC screen): NAV opens application ");
         n = put_int(b, n, app); n = put_str(b, n, ", active"); b[n] = 0; clog_val(b, cur);
     }
-    for (int k = 0; k < g_nm.nsites; ++k)
-        if (cur == g_nm.app[k]) { clog("nav_outside (main menu): the navigation is in front -> stock"); return 0; }
-    if (g_live_disp && g_live_user) { clog("nav_outside (main menu): CarPlay on screen -> stock"); return 0; }
-    if (g_cam || cam_view()) { clog("nav_outside (main menu): camera view -> stock"); return 0; }
-    if (!g_cp_input || !g_app || !voice_session()) { clog("nav_outside (main menu): no CarPlay session -> stock"); return 0; }
+    for (int k = 0; k < g_mm.nsites[MM_NAV]; ++k)
+        if (cur == g_mm.app[MM_NAV][k]) { clog("nav_outside (CIC screen): the navigation is in front -> stock"); return 0; }
+    if (g_live_disp && g_live_user) { clog("nav_outside (CIC screen): CarPlay on screen -> stock"); return 0; }
+    if (g_cam || cam_view()) { clog("nav_outside (CIC screen): camera view -> stock"); return 0; }
+    if (!g_cp_input || !g_app || !voice_session()) { clog("nav_outside (CIC screen): no CarPlay session -> stock"); return 0; }
     long now = mono_ms();
     if (g_nm_last_ms && (unsigned long)(now - g_nm_last_ms) < 1500UL) {
-        clog("nav_outside (main menu): NAV again within 1.5 s, the navigation stays shut"); return 1;
+        clog("nav_outside (CIC screen): NAV again within 1.5 s, the navigation stays shut"); return 1;
     }
     g_nm_last_ms = now ? now : 1; g_nm_eat_ms = g_nm_last_ms;
     int ui = btn_action_ui(out);
     int rc = ui >= 0 ? g_cp_input(CICPLAY_IN_REQUEST_UI, ui, 0) : -1;
-    clog_btn_action("NAV", cpl_action_name(out), "outside CarPlay (main menu)", rc);
-    nav_outside_open();
+    clog_btn_action("NAV", cpl_action_name(out), "outside CarPlay (CIC screen)", rc);
+    cp_page_open();
     return 1;
 }
-static int nav_mm_set_hook(void* self, int app) {
+static int tel_mm_take(void* self, int app) {
+    if (!tel_opens_phone()) return 0;
+    if (!g_tk.appmgr_vptr || *(unsigned long*)self != g_tk.appmgr_vptr) return 0;
+    if (g_logs) clog_val("TEL outside CarPlay (CIC screen): TEL opens application", app);
+    if (g_live_disp && g_live_user) { clog("TEL (CIC screen): CarPlay on screen -> stock"); return 0; }
+    if (g_cam || cam_view()) { clog("TEL (CIC screen): camera view -> stock"); return 0; }
+    if (!g_cp_input || !g_app || !voice_session()) { clog("TEL (CIC screen): no CarPlay session -> stock"); return 0; }
+    long now = mono_ms();
+    if (g_tm_last_ms && (unsigned long)(now - g_tm_last_ms) < 1500UL) {
+        clog("TEL (CIC screen): TEL again within 1.5 s, the BMW phone stays shut"); return 1;
+    }
+    g_tm_last_ms = now ? now : 1; g_tm_eat_ms = g_tm_last_ms;
+    int rc = g_cp_input(CICPLAY_IN_REQUEST_UI, CPL_UI_PHONE, 0);
+    clog_btn_action("TEL", "phone", "outside CarPlay (CIC screen)", rc);
+    if (rc == 0) call_list_begin(CPL_BTN_TEL);
+    cp_page_open();
+    return 1;
+}
+static int mm_set_hook(void* self, int app) {
     unsigned long ra = (unsigned long)__builtin_return_address(0);
-    int i = 0;
-    while (i < g_nm.nsites && g_nm.ra[i] != ra) ++i;
+    int key = -1;
+    for (int k = 0; k < MM_KEYS && key < 0; ++k)
+        for (int i = 0; i < g_mm.nsites[k]; ++i)
+            if (g_mm.ra[k][i] == ra) { key = k; break; }
     if (g_logs) {
         char b[96]; unsigned n = put_str(b, 0, "setActiveApp "); n = put_int(b, n, app);
-        n = put_str(b, n, i < g_nm.nsites ? " from the NAV key, return " : " from "); n = put_hex(b, n, ra);
-        b[n] = 0; clog(b);
+        if (key >= 0) { n = put_str(b, n, " from the "); n = put_str(b, n, kMmName[key]); n = put_str(b, n, " key, return "); }
+        else n = put_str(b, n, " from ");
+        n = put_hex(b, n, ra); b[n] = 0; clog(b);
     }
-    if (i < g_nm.nsites && nav_mm_take(self, app)) return 1;
-    return ((int (*)(void*, int))g_nm.orig)(self, app);
+    if (key == MM_TEL && tel_mm_take(self, app)) return 1;
+    if (key == MM_NAV && nav_mm_take(self, app)) return 1;
+    return ((int (*)(void*, int))g_mm.orig)(self, app);
 }
-static void nav_mm_install() {
+static void mm_install() {
     char t[192]; unsigned n;
-    if (g_nm.slot) return;
+    if (g_mm.slot) return;
     if (!g_tk.appmgr_ok || !tui_code_ptr(g_tk.set_fn) || !tui_code_ptr(g_tk.ctrl_ev) || !g_tk.get_appmgr) {
-        clog("[cpl.nav_mm.no_appmgr] NAV from the main menu stays stock: no application manager");
+        clog("[cpl.mm.no_appmgr] TEL and NAV on CIC screens stay stock: no application manager");
         return;
     }
-    if (!g_nm.scanned) {                                   /* once per load: HmiMain's code does not change */
-        g_nm.scanned = 1;
+    if (!g_mm.scanned) {                                   /* once per load: HmiMain's code does not change */
+        g_mm.scanned = 1;
         unsigned long ce = g_tk.ctrl_ev;
-        nav_mem m; m.va = ce - NAV_MM_WINDOW; m.len = 2 * NAV_MM_WINDOW; m.p = (const unsigned char*)m.va;
-        nav_scan_result r;
-        r.hk_switch = r.nav_fn = r.nav_end = 0; r.nsites = 0;
-        int rc = tui_code_ptr(m.va) && tui_code_ptr(m.va + m.len) ? nav_key_scan(&m, ce, g_tk.get_appmgr, &r)
-                                                                  : (int)NAV_SCAN_BAD_ARGS;
-        if (rc != NAV_SCAN_OK) r.nsites = 0;
-        n = put_str(t, 0, rc == NAV_SCAN_OK ? "nav_outside (main menu): NAV key switch=" :
-                                             "[cpl.nav_mm.scan] NAV from the main menu stays stock: switch=");
-        n = put_hex(t, n, r.hk_switch); n = put_str(t, n, " nav="); n = put_hex(t, n, r.nav_fn);
-        n = put_str(t, n, " end="); n = put_hex(t, n, r.nav_end); n = put_str(t, n, " rc="); n = put_int(t, n, rc);
-        for (int k = 0; k < r.nsites; ++k) {
-            g_nm.ra[k] = r.site[k].ra; g_nm.app[k] = r.site[k].app;
-            n = put_str(t, n, " app "); n = put_int(t, n, r.site[k].app);
-            n = put_str(t, n, "@"); n = put_hex(t, n, r.site[k].ra);
+        hk_mem m; m.va = ce - MM_WINDOW; m.len = 2 * MM_WINDOW; m.p = (const unsigned char*)m.va;
+        int in = tui_code_ptr(m.va) && tui_code_ptr(m.va + m.len);
+        for (int key = 0; key < MM_KEYS; ++key) {
+            hk_scan_result r;
+            r.hk_switch = r.fn = r.fn_end = 0; r.nsites = 0;
+            int rc = in ? hk_key_scan(&m, ce, g_tk.get_appmgr, kMmKey[key], &r) : (int)HK_SCAN_BAD_ARGS;
+            if (rc != HK_SCAN_OK) r.nsites = 0;
+            n = put_str(t, 0, rc == HK_SCAN_OK ? "CIC screens: " : "[cpl.mm.scan] CIC screens: ");
+            n = put_str(t, n, kMmName[key]); n = put_str(t, n, rc == HK_SCAN_OK ? " key switch=" : " stays stock: switch=");
+            n = put_hex(t, n, r.hk_switch); n = put_str(t, n, " fn="); n = put_hex(t, n, r.fn);
+            n = put_str(t, n, " end="); n = put_hex(t, n, r.fn_end); n = put_str(t, n, " rc="); n = put_int(t, n, rc);
+            for (int k = 0; k < r.nsites; ++k) {
+                g_mm.ra[key][k] = r.site[k].ra; g_mm.app[key][k] = r.site[k].app;
+                n = put_str(t, n, " app "); n = put_int(t, n, r.site[k].app);
+                n = put_str(t, n, "@"); n = put_hex(t, n, r.site[k].ra);
+            }
+            t[n] = 0; clog(t);
+            g_mm.nsites[key] = r.nsites;
         }
-        t[n] = 0; clog(t);
-        g_nm.nsites = r.nsites;
     }
-    if (!g_nm.nsites) return;
+    if (!g_mm.nsites[MM_TEL] && !g_mm.nsites[MM_NAV]) return;
     unsigned long* slot = (unsigned long*)g_tk.appmgr_vptr + 5;   /* _ZTV22CHmiApplicationManager + 0x1c */
     unsigned long cur = *slot;
-    if (cur == (unsigned long)&nav_mm_set_hook) { g_nm.slot = slot; clog("nav_outside (main menu): hook still in"); return; }
+    if (cur == (unsigned long)&mm_set_hook) { g_mm.slot = slot; clog("CIC screens: TEL/NAV hook still in"); return; }
     if (cur != g_tk.set_fn) {
-        n = put_str(t, 0, "[cpl.nav_mm.slot] NAV from the main menu stays stock: setActiveApp entry holds ");
+        n = put_str(t, 0, "[cpl.mm.slot] TEL and NAV on CIC screens stay stock: setActiveApp entry holds ");
         n = put_hex(t, n, cur); t[n] = 0; clog(t);
         return;
     }
-    g_nm.orig = cur;
-    g_nm.slot = slot; *slot = (unsigned long)&nav_mm_set_hook;   /* one aligned store */
-    n = put_str(t, 0, "nav_outside (main menu): setActiveApp hook installed, orig="); n = put_hex(t, n, cur);
+    g_mm.orig = cur;
+    g_mm.slot = slot; *slot = (unsigned long)&mm_set_hook;   /* one aligned store */
+    n = put_str(t, 0, "CIC screens: TEL/NAV setActiveApp hook installed, orig="); n = put_hex(t, n, cur);
     t[n] = 0; clog(t);
 }
-/* Gives the entry back only if it still holds our hook. g_nm.orig stays (a call already in the hook still uses it). */
-static void nav_mm_restore() {
-    if (g_nm.slot) {
-        if (*g_nm.slot == (unsigned long)&nav_mm_set_hook) *g_nm.slot = g_nm.orig;
-        g_nm.slot = 0;
+/* Gives the entry back only if it still holds our hook. g_mm.orig stays (a call already in the hook still uses it). */
+static void mm_restore() {
+    if (g_mm.slot) {
+        if (*g_mm.slot == (unsigned long)&mm_set_hook) *g_mm.slot = g_mm.orig;
+        g_mm.slot = 0;
     }
-    g_nm_last_ms = 0; g_nm_eat_ms = 0;
+    g_nm_last_ms = 0; g_nm_eat_ms = 0; g_tm_last_ms = 0; g_tm_eat_ms = 0;
 }
 /* TUI video guard (B1009): showing page 410 makes CTerminalUIState::onTUIContainerVisible
  * (0x08ced57c) call CTerminalUIService::requestVideoChannel (0x08917ac8), which asks
@@ -5589,7 +5624,7 @@ static void keys_install() {
     buttons_load();
     void* self = dlopen(0, 2);
     tui_key_install(self);                                 /* needs no HmiMain profile; resolves appmgr first */
-    if (btn_cfg()->nav_outside != CPL_ACT_STOCK) nav_mm_install();   /* needs tui_key_install's appmgr */
+    if (mm_wanted()) mm_install();                         /* needs tui_key_install's appmgr */
     ptt_install(self);                                     /* needs no HmiMain profile */
     tel_install(self);                                     /* needs no HmiMain profile */
     if (!iba_profile_select()) { clog("keys: HmiMain not supported, no skip-key hook"); return; }
@@ -5648,7 +5683,7 @@ static void keys_restore() {
     ptt_restore();
     tel_restore();
     tui_key_restore();
-    nav_mm_restore();
+    mm_restore();
     tuiv_restore();
     gps_restore();
 }
@@ -6139,8 +6174,8 @@ static void setting_nav() {
     g_btn_cfg.nav_outside = (unsigned char)act;
     clog(act != CPL_ACT_STOCK ? "settings: NAV opens CarPlay on (buttons.txt nav_outside=maps)"
                               : "settings: NAV opens CarPlay off (buttons.txt nav_outside=stock)");
-    if (act != CPL_ACT_STOCK && g_tk.appmgr_ok) nav_mm_install();   /* other screens: now (or at the next Connect) */
-    if (act == CPL_ACT_STOCK) nav_mm_restore();
+    if (act != CPL_ACT_STOCK && g_tk.appmgr_ok) mm_install();   /* other screens: now (or at the next Connect) */
+    if (!mm_wanted()) mm_restore();                        /* TEL may still want the hook */
     if (act != CPL_ACT_STOCK && !g_tk.slot)
         clog("settings: no hardkey hook (every iDrive hardkey stock at start): NAV opens CarPlay after the next start");
 }

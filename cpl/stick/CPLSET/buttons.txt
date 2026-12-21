@@ -3,7 +3,8 @@
 # Omitted buttons keep their defaults. Invalid lines are logged and ignored.
 #
 # SINGLE BUTTONS (any single action)
-#   menu option media radio tel nav   iDrive hardkeys (while CarPlay is shown)
+#   menu option media radio tel nav   iDrive hardkeys (while CarPlay is shown; tel=phone or call also from
+#                   any other screen while a CarPlay session runs, as mfl_tel=call)
 #   back            iDrive BACK (while CarPlay is shown)
 #   knob_press      iDrive knob, pushed (while CarPlay is shown)
 #   tilt_up tilt_down tilt_left tilt_right
@@ -15,7 +16,7 @@
 #   nav_outside     iDrive NAV hardkey while a CarPlay session runs but CarPlay is NOT shown (CIC screens, radio...):
 #                   stock (default: BMW navigation), or maps / now_playing / phone / music to open that CarPlay screen
 #                   (the "NAV opens CarPlay" button on the CarPlay page's Settings sets this line to maps or stock)
-#   call_list       on (default) / off. On: when mfl_tel=call opens CarPlay's Phone list, the steering-wheel skip
+#   call_list       on (default) / off. On: when mfl_tel=call or tel=phone opens CarPlay's Phone list, the steering-wheel skip
 #                   buttons move through the list and the telephone button calls the highlighted entry, until a call
 #                   starts, another key is used or 10 s pass without a press; then skip changes tracks again
 #
