@@ -74,6 +74,21 @@ static const struct cpl_tr kCplTr[] = {
     {CPL_MSG_LOGS_OFF, "Protokolle AUS|Journaux désactivés|Registri disattivati|Registros desactivados|Logbestanden uit|Registos desativados|Logi: wyłączone"},
     {CPL_MSG_LIB_MISSING, "Installation fehlerhaft|Installation endommagée|Installazione corrotta|Instalación corrupta|Installatie is beschadigd|Instalação corrompida|Instalacja uszkodzona"},
     {CPL_MSG_LIB_INCOMPATIBLE, "Installation passt nicht|Installation non prise en charge|Installazione non supportata|Instalación no admitida|Installatie niet ondersteund|Instalação não suportada|Instalacja nieobsługiwana"},
+    /* the Settings button, and the settings buttons on its page (their ": on" / ": off" is a word of group 1) */
+    {CPL_MSG_BTN_SETTINGS, "Einstellungen|Réglages|Impostazioni|Ajustes|Instellingen|Definições|Ustawienia"},
+    {CPL_MSG_BTN_KEEPPIC, "Radio mit CarPlay|Radio avec CarPlay|Radio con CarPlay|Radio con CarPlay|Radio met CarPlay|Rádio com CarPlay|Radio z CarPlay"},
+    {CPL_MSG_BTN_POPUPS, "CIC-Meldungen|Messages du CIC|Messaggi del CIC|Mensajes del CIC|CIC-meldingen|Mensagens do CIC|Komunikaty CIC"},
+    {CPL_MSG_BTN_NAV_OUTSIDE, "NAV öffnet CarPlay|NAV ouvre CarPlay|NAV apre CarPlay|NAV abre CarPlay|NAV opent CarPlay|NAV abre o CarPlay|NAV otwiera CarPlay"},
+    /* the Car data button and the words of its page (the decimal mark is ',' in every language but English) */
+    {CPL_MSG_BTN_CAR, "Fahrzeugdaten|Données du véhicule|Dati vettura|Datos del vehículo|Autogegevens|Dados do veículo|Dane pojazdu"},
+    {CPL_MSG_CAR_ENGINE, "Motor|Moteur|Motore|Motor|Motor|Motor|Silnik"},
+    {CPL_MSG_CAR_OIL, "Öl|Huile|Olio|Aceite|Olie|Óleo|Olej"},
+    {CPL_MSG_CAR_OUTSIDE, "Außen|Extérieur|Esterno|Exterior|Buiten|Exterior|Na zewnątrz"},
+    {CPL_MSG_CAR_FUEL, "Kraftstoff|Carburant|Carburante|Combustible|Brandstof|Combustível|Paliwo"},
+    {CPL_MSG_CAR_RANGE, "Reichweite|Autonomie|Autonomia|Autonomía|Actieradius|Autonomia|Zasięg"},
+    {CPL_MSG_CAR_AVERAGE, "Durchschnitt|Moyenne|Media|Media|Gemiddeld|Média|Średnio"},
+    {CPL_MSG_CAR_GEAR, "Gang|Rapport|Marcia|Marcha|Versnelling|Mudança|Bieg"},
+    {CPL_MSG_CAR_MILEAGE, "Kilometerstand|Kilométrage|Chilometraggio|Kilometraje|Kilometerstand|Quilometragem|Przebieg"},
     /* starting */
     {CPL_MSG_UNSUPPORTED_VERSION, "CIC-Version nicht unterstützt|Version du CIC non prise en charge|Versione del CIC non supportata|Versión del CIC no admitida|Deze CIC-versie wordt niet ondersteund|Versão do CIC não suportada|Ta wersja CIC nie jest obsługiwana"},
     {CPL_MSG_CONNECT_USB, "iPhone über USB anschließen|Reliez l'iPhone par USB|Collegare l'iPhone tramite USB|Conecte el iPhone por USB|Sluit de iPhone aan via USB|Ligue o iPhone via USB|Podłącz iPhone'a kablem USB"},

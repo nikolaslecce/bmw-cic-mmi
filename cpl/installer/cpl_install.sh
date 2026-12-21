@@ -18,7 +18,8 @@
 # Switch files the stick sets. logs.on, name.txt, drive.txt and buttons.txt are only ever set from the stick, never
 # removed (drive.txt: 0 LHD, 1 RHD; buttons.txt: button remappings; without one on the stick the car keeps what it has).
 CPL_SET_ONLY="logs.on name.txt drive.txt buttons.txt"
-CPL_SWITCHES="nosvs.on"
+# popups.on: the CIC's popups over a full-screen CarPlay (README, "CIC messages over CarPlay").
+CPL_SWITCHES="nosvs.on popups.on"
 [ -f "$USB/CPLSET/switches.list" ] && CPL_SWITCHES="$CPL_SWITCHES $(cat "$USB/CPLSET/switches.list")"
 
 cpl_switches() {
@@ -161,6 +162,18 @@ cpl_install() {
     prog "70 SETTINGS"
     cpl_icons
     cpl_switches
+    # Optional user-chosen Wi-Fi password: CPLSET/wifi_psk.txt on the stick is
+    # installed into the state dir, where libcicplay reads it. If absent, the
+    # plugin generates a strong random password itself. The plugin ignores a
+    # password shorter than 8 characters (WPA2 minimum) and generates one instead.
+    if [ -f "$USB/CPLSET/wifi_psk.txt" ]; then
+        [ -d "$CDIR/state" ] || mkdir "$CDIR/state" || {
+            echo "CPL_NO_HDD_DIR $CDIR/state"
+            return 1
+        }
+        inst "$USB/CPLSET/wifi_psk.txt" "$CDIR/state/wifi_psk.txt" 600 || return 1
+        echo "WIFI_PSK_SET (user-provided)"
+    fi
     prog "80 INSTALLING PLUGIN"
     CCHG=0
     for S in so xml manifest; do "$V" verify "$CTARGET/CPPlugin.$S" "$CPAY/CPPlugin.$S" || CCHG=1; done

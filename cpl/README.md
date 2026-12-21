@@ -84,14 +84,40 @@ Wireless CarPlay needs a USB Wi-Fi + Bluetooth dongle with the Realtek **RTL8821
 T2UB Nano. Other RTL8821CU Wi-Fi + Bluetooth dongles should work but are untested. Dongles with other Realtek chips
 (RTL8811CU, RTL8812BU, RTL8188 and so on) are not supported.
 
+## Connect bar
+
+The bar above the status line on the CarPlay page fills as a connect goes through its steps (waiting for the iPhone,
+over Wi-Fi Bluetooth and Wi-Fi, connected, verified, setting up, then auto-open's picture steps) and is empty when all
+is good: CarPlay running, stopped, or a session that ended after it ran. A connect that fails before CarPlay ran keeps
+the bar where it stopped, beside the status line's reason, until the next connect starts.
+
+## Settings page
+
+**Settings**, under the settings line on the CarPlay page, opens a page of its own (BACK returns to the CarPlay page).
+Its first three buttons show a setting and turn it over when pressed; the fourth opens the Dark mode page (below):
+
+- **Radio with CarPlay** (`CPLSET/keeppic.on`): another audio source picked in the CIC (RADIO, ...) while CarPlay
+  plays no longer closes CarPlay. Its picture stays (hidden while the CIC shows its own screens) over the other
+  source's sound and the phone's media is paused; MEDIA on the CarPlay page brings CarPlay's sound back.
+- **NAV opens CarPlay** (`nav_outside` in `CPLSET/buttons.txt`, `maps` or `stock`): see below.
+- **CIC messages** (`CPLSET/popups.on`): the CIC's popups over a full-screen CarPlay, from the next time CarPlay is
+  shown: see [CIC messages over CarPlay](#cic-messages-over-carplay).
+- **Dark mode**: see [Dark mode](#dark-mode).
+
+They write the same files the stick sets, so a stick install sets them again from the stick: put `keeppic.on` and
+`popups.on` in `CPLSET/` and `nav_outside=maps` in `buttons.txt` to keep them on.
+
 ## Button remapping (`CPLSET/buttons.txt`)
 
 See [`CPLSET/buttons.txt`](stick/CPLSET/buttons.txt) on the USB stick. Defaults:
 
-- **iDrive controller** (active while CarPlay is on screen and not under camera/PDC): `menu` (default `home`), `option` (`cic_home`), `media` / `cd` (`now_playing`), `radio` (`stock`), `tel` (`phone`), `nav` (`maps`), `back` (`back`), `knob` (turned: `knob`), `knob_press` (`select`), `tilt_up` / `tilt_down` / `tilt_left` / `tilt_right` (`pan`).
+- **iDrive controller** (active while CarPlay is on screen and not under camera/PDC; `tel` and `nav_outside` also outside CarPlay, below): `menu` (default `home`), `option` (`cic_home`), `media` / `cd` (`now_playing`), `radio` (`stock`), `tel` (`phone`), `nav` (`maps`), `back` (`back`), `knob` (turned: `knob`), `knob_press` (`select`), `tilt_up` / `tilt_down` / `tilt_left` / `tilt_right` (`pan`).
+- **Phone list from the steering wheel**: `call_list` (default `on`). When the steering-wheel telephone button (`mfl_tel=call`) or the iDrive's TEL (`tel=phone` or `call`) opens CarPlay's Phone app, the steering-wheel skip buttons move through its list (one step a press, next = down) and the telephone button calls the highlighted entry, as the stock CIC does with its own phone list. It ends when a call rings or starts, another key is used, CarPlay leaves the screen, or 10 s pass without a press; skip then changes tracks again. CarPlay does not tell the car what it shows, so only these buttons' own opening of the Phone app starts it (`call list:` in the log). `off`: skip always changes tracks.
+- **TEL outside CarPlay**: while a CarPlay session runs, TEL (`tel=phone` or `call`) opens CarPlay's Phone list from any CIC screen too, as the telephone button does: CarPlay's page comes up. Without a session, under the camera or PDC, or with `tel=stock`, TEL opens the BMW phone as before; with the BMW phone already in front TEL stays BMW's.
+- **NAV outside CarPlay**: `nav_outside` (default `stock`) is the NAV hardkey while a CarPlay session runs but CarPlay is not on screen (CIC menus, radio, ...): `maps`, `now_playing`, `phone` or `music` opens that CarPlay screen in place of BMW navigation; `stock` keeps BMW navigation. Inside BMW navigation NAV stays BMW's (map / menu), not under camera/PDC either, and without a session NAV is always BMW's. On the CIC's own screens HmiMain handles TEL and NAV itself: the plugin finds, in HmiMain's own code, the calls the main menu's TEL and NAV functions make to open the BMW phone and the navigation, and one hook takes only those (`CIC screens: TEL key switch=` and `NAV key switch=` in the log; a key whose calls are not found stays BMW's).
 - **Steering wheel / center stack**: `mfl_voice` / `ptt` (`siri`), `mfl_tel` (`call`), `mfl_skip` (`skip`), `panel_skip` (`skip`), and on F-series wheels `mfl_wheel` / `wheel` (scroll wheel turned: `skip`, one track a flick), `mfl_wheel_press` / `wheel_press` (short push: `play_pause`), `mfl_wheel_hold` / `wheel_hold` (held 0.7 s or longer, sent on the release: `stock`, nothing).
 - **Two-way inputs** (`mfl_skip`, `panel_skip`, `mfl_wheel`, `knob`) take `skip`, `knob` (CarPlay's knob, to scroll through lists and icons) or `stock`. `mfl_wheel_inverted=1` (default `0`) turns the scroll wheel the other way round (`skip`: up = next, down = previous; `knob`: the knob turns the other way); `mfl_wheel_up` / `mfl_wheel_down` set on their own are not swapped. Each direction can also have a single action of its own: `mfl_skip_next`, `mfl_skip_prev`, `panel_skip_next`, `panel_skip_prev`, `mfl_wheel_up`, `mfl_wheel_down`, `knob_left`, `knob_right`.
-- **Single actions**: `stock` (pass through to CIC; nothing at all for `back`, `knob`, `knob_press`, `tilt_*`, `mfl_wheel_hold` and for one direction of an input CarPlay uses), `home`, `back`, `select` (the knob's push), `knob_left` / `knob_right` (one step), `pan` (`tilt_*` only), `cic_home` (leave CarPlay to CIC Main Menu), `maps`, `now_playing`, `phone`, `music`, `siri`, `play_pause`, `play`, `pause`, `next`, `prev`, `call` (answer/end active call even when hidden, else CarPlay Phone), `call_only` (answer/end calls, else stock CIC), `call_accept`, `call_end`, `mute`.
+- **Single actions**: `stock` (pass through to CIC; nothing at all for `back`, `knob`, `knob_press`, `tilt_*`, `mfl_wheel_hold` and for one direction of an input CarPlay uses), `home`, `back`, `select` (the knob's push), `knob_left` / `knob_right` (one step), `pan` (`tilt_*` only), `cic_home` (leave CarPlay to CIC Main Menu), `maps`, `now_playing`, `phone`, `music`, `siri`, `play_pause`, `play`, `pause`, `next`, `prev`, `call` (answer/end active call even when hidden, else CarPlay Phone, from any screen while a session runs: CarPlay comes up; without a session or under the camera, the stock CIC phone), `call_only` (answer/end calls, else stock CIC), `call_accept`, `call_end`, `mute`.
 
 The skip keys and the scroll wheel are CarPlay's alone while it can act on their actions (the car does not react to them then), and the car's otherwise: `skip` and the other media actions need CarPlay audio to be the source, `knob` and most others need CarPlay on screen.
 
@@ -99,13 +125,89 @@ The scroll wheel as the iDrive knob: `mfl_wheel=knob`, `mfl_wheel_press=select`,
 
 If `CHmiApplicationManager` cannot be resolved at runtime, `menu` and any `cic_home` binding stay stock CIC so you cannot be stranded without a CIC Main Menu button.
 
+## Dark mode
+
+**Apple CarPlay > Settings > Dark mode** sets when CarPlay is dark. A choice applies at once; only in a session that began with "Never" it applies from the next Connect. It is kept in `/mnt/hbdebug/cpl/dark.txt`, which the installer never touches.
+
+- **Never** (default): CarPlay looks as it did without this setting.
+- **With lights on**: while the dipped beam is on, also in daylight when it rains.
+- **At night**: by the car's own day / night signal, which the CIC's map follows when its colours are automatic. A car that does not send it gets "With lights on".
+- **Always**.
+
+"With lights on" and "At night" need the car's signals, read so far in `B1107-501-1123B` and `B1107-501-1121A` (the same code 0x24 bytes lower) only; elsewhere only "Always" acts. The line under the choices shows what the car says now.
+
+## Car data
+
+**Car data**, under Settings on the CarPlay page, opens a page with what the car reports, refreshed once a second
+while it is open (BACK returns to the CarPlay page; no phone or CarPlay session needed):
+
+- G-force, at the top: two bars, sideways and brake / accel, each under its value ("Sideways 0.12 g, pushed right",
+  "Braking 0.25 g"). The middle of a bar is 0 g and its ends 0.5 g; the bars move four times a second
+  (`g-force:` lines in `plugin.log`)
+- Engine and oil temperature
+- Outside temperature
+- Fuel and range
+- Average consumption and average speed (on-board computer 1)
+- Engine speed, speed and gear
+- Mileage
+
+Each reading is taken the way BMW's own Car Data Service in HmiMain takes it (the same signal, field and scaling) and
+shown in the units set on the CIC: °C or °F, km or miles, litres or US / UK gallons; the averages come in the unit
+the on-board computer uses (L/100 km, mpg, km/L; km/h or mph). Where the CIC's own unit settings do not come, the
+units the cluster shows are used (its outside temperature unit; distance and volume from the on-board computer's
+speed and consumption units). A reading the car does not send shows "--", and the
+rest keeps updating. Only HmiMain's own requests for these values are sent (and, where HmiMain did not do it itself,
+its own call that lets them in); nothing is hooked and nothing is written to the car. The chassis number and the
+location are never read.
+
+So far only `B1107-501-1121A`; on any other HmiMain, or if any code it calls differs, every line shows "--"
+(`car data ready=0` in `plugin.log`). With logging on, `plugin.log` gets `car data ready=1 (signals 11 of 11)`, the
+first value of each reading with its raw value and signal (`car data: outside temperature (0.1 C) = 22 (raw 0x98, from
+_ZTVN18CPxyKombiInterface21CKombiExternalDisplayE)`), and once per page open, 10 s after it opened, `car data: no value from …` for each reading
+still missing and, for each signal without a value, why (its proxy not connected, not attached, or asked with no
+answer); a proxy that is not connected is logged with which check failed.
+
+**Survey (test switch).** With `carsurvey.on` in `CPLSET/` (installed as `carsurvey.on` beside the binaries), the page
+also reads, while it is open, the vehicle, climate and cluster signals HmiMain has beyond these
+(`car_survey_1121a.h`, generated from HmiMain with `bmw-cic-mmi-notes/tools/gen_car_survey.py`: no chassis number,
+location, emergency or remote functions, no commands or requests), the same way: HmiMain's own requests only, at most
+8 a second. `plugin.log` gets each one's bytes from +112 the first time it has a value (`car survey: Vehicle.CBattery =
+…`), changes at most every 3 s and 40 times per page open, and 30 s after opening which signals had a value and why
+the rest did not. It is for finding which other readings this car sends; the page itself shows the same lines.
+
+## CIC messages over CarPlay
+
+An empty file `popups.on` in `CPLSET/` on the stick lets the CIC's own popups (Check Control messages, "Ignition
+switched on!", an incoming call) show over CarPlay. It is a switch: the installer copies it to
+`/mnt/hbdebug/cpl/` and removes it from there when the stick no longer has it. Off by default. While it is on and a
+CarPlay session is on screen:
+
+- HmiMain's menu layer stays shown above the CarPlay picture, so its popups draw over it.
+- Page 410 is put in the stock TerminalUI's whole-screen mode (`TERMINALUI_FULLSCREEN`, RHMI property 13 of the
+  terminalUI component), so HmiMain draws no left column, title, status bar or split-screen tab around it.
+- In that mode the stock TerminalUI background (`CPeerL6ToolTUIBackground`) would draw two side panels over CarPlay.
+  The plugin hooks that class's vtable in HmiMain's writable data (no code is patched) so that it neither loads nor
+  paints them. HmiMain calls these methods through the class's second base, so both parts of the vtable group are
+  hooked; before writing, the plugin checks every entry and the thunks' targets, and leaves everything as it is if
+  one does not match. Tried in a car on B1107-501-1121A; the layout is the same in B1107-501-1123C, B1107-501-1123S,
+  B1203-490-1135A and B1203-490-1215A.
+- MENU then reaches the page too and does what `buttons.txt` says (default `home`); `option` (`cic_home`) leaves.
+
+Known: the picture may flicker once just after it appears. Off, none of this runs and nothing of HmiMain is hooked.
+
+With or without `popups.on`, HmiMain's own screen lists are not passed on while the CarPlay picture is up (camera and
+video lists still are): each one garbled the picture for a frame or two before the plugin's list was put back, which
+it would have been anyway (`HmiMain's list of N not shown` in `cicplay.log`).
+
 ## Languages
 
 The CarPlay page follows the language set on the CIC: the button labels, the settings line under them and the status
 line are shown in English, German, French, Italian, Spanish, Dutch, Portuguese or Polish (any other language: English).
 CPPlugin.so reads the CIC's RHMI data model `mmi.language` the same way it reads `vehicle.location`, so no HmiMain
-addresses are involved and every supported build gets it; a language change shows up while the page is open. Texts go
-to the CIC as UTF-16, so accents and Polish letters come out right.
+addresses are involved and every supported build gets it; a language change shows up while the page is open. It asks for
+the value when the page opens and on Connect, until the CIC has sent it once. Texts go to the CIC as UTF-16, so accents
+and Polish letters come out right (should HmiMain lack the functions for that, as Latin-1, with the Polish letters
+written without their accents).
 
 The English texts are in `src/cic/cpl_messages.h`, their translations in `src/cic/cpl_i18n.h`. CPPlugin.so (NOR flash)
 holds only the button labels and the settings words; every other text is translated by libcicplay.so, so a status

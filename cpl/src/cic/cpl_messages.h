@@ -18,6 +18,12 @@
 #define CPL_MSG_BTN_DISCONNECT "Disconnect"
 #define CPL_MSG_BTN_AUTO "Auto-open"
 #define CPL_MSG_BTN_LOGS "Logging"
+/* The Settings button under the settings line opens the Settings page (CPPlugin.xml state 30) with the settings buttons
+ * (the same English as text= in CPPlugin.xml); libcicplay adds ": on" or ": off" (CPL_MSG_SET_ON / _OFF). */
+#define CPL_MSG_BTN_SETTINGS "Settings"
+#define CPL_MSG_BTN_KEEPPIC "Radio with CarPlay"      /* another audio source keeps CarPlay's picture (keeppic.on) */
+#define CPL_MSG_BTN_POPUPS "CIC messages"            /* the CIC's popups over a full-screen CarPlay (popups.on) */
+#define CPL_MSG_BTN_NAV_OUTSIDE "NAV opens CarPlay"   /* NAV outside CarPlay opens CarPlay Maps (buttons.txt nav_outside) */
 
 /* ---- Connect ---- */
 #define CPL_MSG_UNSUPPORTED_VERSION "Unsupported Version" /* no profile */
@@ -54,6 +60,30 @@
    sizeof(CPL_MSG_AUTO_CRASH) + sizeof(CPL_MSG_AUTO_NO_HMI) +                  \
    sizeof(CPL_MSG_AUTO_NO_USB) + sizeof(CPL_MSG_AUTO_PAUSE) +                  \
    sizeof(CPL_MSG_SET_LOG) + 1)
+
+/* ---- "Dark mode" page: its choices (the chosen one gets the mark) and the line under them ---- */
+#define CPL_MSG_DARK_NEVER "Never"
+#define CPL_MSG_DARK_LIGHTS "With lights on"
+#define CPL_MSG_DARK_NIGHT "At night"
+#define CPL_MSG_DARK_ALWAYS "Always"
+#define CPL_MSG_DARK_CHOSEN " (selected)"
+#define CPL_MSG_DARK_BEAM "Lights: "
+#define CPL_MSG_DARK_DAY "  Car: "
+#define CPL_MSG_DARK_IS_DAY "day"
+#define CPL_MSG_DARK_IS_NIGHT "night"
+#define CPL_MSG_DARK_UNKNOWN "not known"
+#define CPL_MSG_DARK_NEXT "From the next Connect"
+
+/* ---- "Car data" page: its button, and the words of its lines (car_data.h makes the lines: "Engine 92 °C · Oil 104 °C") ---- */
+#define CPL_MSG_BTN_CAR "Car data"
+#define CPL_MSG_CAR_ENGINE "Engine"
+#define CPL_MSG_CAR_OIL "Oil"
+#define CPL_MSG_CAR_OUTSIDE "Outside"
+#define CPL_MSG_CAR_FUEL "Fuel"
+#define CPL_MSG_CAR_RANGE "Range"
+#define CPL_MSG_CAR_AVERAGE "Average"
+#define CPL_MSG_CAR_GEAR "Gear"
+#define CPL_MSG_CAR_MILEAGE "Mileage"
 
 /* ---- Talking to the CIC ---- */
 #define CPL_MSG_CIC_NOT_RESPONDING_RETRY "Not responding, try again"

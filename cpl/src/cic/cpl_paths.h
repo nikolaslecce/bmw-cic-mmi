@@ -80,6 +80,7 @@
  * new CPL_HMI_CORE since the marker, counts as a crash: the marker stays, and
  * auto-open stays off until the Auto-open button is pressed. */
 #define CPL_AUTO_OFF CPL_DIR "/autostart.off"
+#define CPL_DARK_TXT CPL_DIR "/dark.txt" /* the choice made on the "Dark mode" page (dark_mode.h); none: never */
 #define CPL_AUTO_MARK CPL_DIR "/autostart.run"
 #define CPL_AUTO_RETRY CPL_DIR "/autostart.retry"
 #define CPL_HMI_CORE "/mnt/hbdebug/core/HmiMain.core" /* its newest crash dump */
@@ -270,6 +271,22 @@
  * path adds its 200 ms FIFO, up to 147 ms with the DSP (pull) and the DSP's own
  * buffer (not measured). What iOS does with a non-zero value is not known. */
 #define CPL_MEDIA_LATENCY_US 0
+
+/* Test switch: with keeppic.on, another audio source picked in the CIC (RADIO, ...) while CarPlay plays no longer ends
+ * CarPlay's display: the player goes on with its picture hidden while the CIC shows its own screens and shown again on
+ * the CarPlay page, over the other source's sound; the phone's media is paused. MEDIA on the CarPlay page asks for
+ * 0x80 again (CarPlay's sound back) and resumes the media. Read at each display start; the CarPlay page's
+ * "Radio with CarPlay" button writes or removes it (and it takes effect at once). */
+#define CPL_KEEPPIC_ON CPL_DIR "/keeppic.on"
+
+/* Test switch: with carsurvey.on, the Car data page also reads HmiMain's other car signals while it is open and logs
+ * which ones the car sends, with their raw bytes (plugin.log "car survey:"). Read at each page open. */
+#define CPL_CARSURVEY_ON CPL_DIR "/carsurvey.on"
+
+/* Switch: with popups.on (CPLSET on the stick) the HMI menu layer (cid 256) stays, while CarPlay is shown, in the
+ * show list, above L1, instead of alpha 0 and the list {CPL_L1_CID_NONE}, so HmiMain's popups show over CarPlay; page
+ * 410 is put in TUI full screen meanwhile (cpl_hmi.cpp, fs_request). Read when CarPlay is shown. */
+#define CPL_POPUPS_ON CPL_DIR "/popups.on"
 
 /* Native 1280x480 route, the only CarPlay video route: the phone is offered
  * 1280x480 (one 1280x480 view area, CPL_WIDE_MM_W x CPL_WIDE_MM_H), and the DSP writes YCbCr 4:2:2 into surfaces of our own on
