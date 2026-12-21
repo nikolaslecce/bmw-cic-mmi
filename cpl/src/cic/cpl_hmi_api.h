@@ -16,6 +16,14 @@ extern "C" {
 
 #define CPL_HMI_API_VERSION 3
 
+/* Checkboxes' ticks: the raBoolModels CPL_MODEL_TICK_FIRST..CPL_MODEL_TICK_LAST of CPPlugin.xml, sent through ui() as
+ * "1" (ticked) or "0". CPPlugin.so passes them on with PluginApp::updateModel(unsigned, bool), an HmiMain export it looks
+ * up (CPL_UPDATE_BOOL_SYM); without it they are dropped, and libcicplay, which looks the same name up, puts the state
+ * in the checkbox's text instead. */
+#define CPL_MODEL_TICK_FIRST 970
+#define CPL_MODEL_TICK_LAST 989
+#define CPL_UPDATE_BOOL_SYM "_ZN3bmw9PluginApp11updateModelEjb"
+
 /* Callbacks provided by CPPlugin.so (NOR flash) to libcicplay.so's HMI module. */
 typedef struct cpl_hmi_host {
     int version;

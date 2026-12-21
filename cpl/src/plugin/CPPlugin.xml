@@ -1,5 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
-<!-- IDs must match CPPlugin.cpp. -->
+<!-- IDs must match CPPlugin.cpp; the settings menus' (states 70..80, components 100..160, actions 800..860,
+     events 870..880, models 900..960) settings_menu.h. Checkboxes: model is the tick (a raBoolModel,
+     970..989, cpl_hmi_api.h CPL_MODEL_TICK_*), textModel the text. -->
 <pluginApps>
   <pluginApp applicationType="Multimedia" applicationWeight="0" text="Apple CarPlay">
     <actions>
@@ -24,6 +26,15 @@
       <raAction id="304" />
       <hmiAction id="403" target="410" />
       <raAction id="411" />
+      <raAction id="800"/><raAction id="801"/><raAction id="802"/><raAction id="803"/><raAction id="804"/><raAction id="805"/><raAction id="806"/><raAction id="807"/>
+      <raAction id="808"/><raAction id="809"/><raAction id="810"/><raAction id="811"/><raAction id="812"/><raAction id="813"/><raAction id="814"/><raAction id="815"/>
+      <raAction id="816"/><raAction id="817"/><raAction id="818"/><raAction id="819"/><raAction id="820"/><raAction id="821"/><raAction id="822"/><raAction id="823"/>
+      <raAction id="824"/><raAction id="825"/><raAction id="826"/><raAction id="827"/><raAction id="828"/><raAction id="829"/><raAction id="830"/><raAction id="831"/>
+      <raAction id="832"/><raAction id="833"/><raAction id="834"/><raAction id="835"/><raAction id="836"/><raAction id="837"/><raAction id="838"/><raAction id="839"/>
+      <raAction id="840"/><raAction id="841"/><raAction id="842"/><raAction id="843"/>
+      <hmiAction id="850" target="70"/><hmiAction id="851" target="71"/><hmiAction id="852" target="72"/><hmiAction id="853" target="73"/>
+      <hmiAction id="854" target="74"/><hmiAction id="855" target="75"/><hmiAction id="856" target="76"/><hmiAction id="857" target="77"/>
+      <hmiAction id="858" target="78"/><hmiAction id="859" target="79"/><hmiAction id="860" target="80"/>
     </actions>
     <models>
       <raDataModel id="382" />
@@ -48,6 +59,15 @@
       <raDataModel id="459" />
       <raDataModel id="460" />
       <raDataModel id="461" />
+      <raDataModel id="900"/><raDataModel id="901"/><raDataModel id="902"/><raDataModel id="903"/><raDataModel id="904"/><raDataModel id="905"/><raDataModel id="906"/><raDataModel id="907"/>
+      <raDataModel id="908"/><raDataModel id="909"/><raDataModel id="910"/><raDataModel id="911"/><raDataModel id="912"/><raDataModel id="913"/><raDataModel id="914"/><raDataModel id="915"/>
+      <raDataModel id="916"/><raDataModel id="917"/><raDataModel id="918"/><raDataModel id="919"/><raDataModel id="920"/><raDataModel id="921"/><raDataModel id="922"/><raDataModel id="923"/>
+      <raDataModel id="924"/><raDataModel id="925"/><raDataModel id="926"/><raDataModel id="927"/><raDataModel id="928"/><raDataModel id="929"/><raDataModel id="930"/><raDataModel id="931"/>
+      <raDataModel id="932"/><raDataModel id="933"/><raDataModel id="934"/><raDataModel id="935"/><raDataModel id="936"/><raDataModel id="937"/><raDataModel id="938"/><raDataModel id="939"/>
+      <raDataModel id="940"/><raDataModel id="941"/><raDataModel id="942"/><raDataModel id="943"/><raDataModel id="944"/><raDataModel id="945"/><raDataModel id="946"/><raDataModel id="947"/>
+      <raDataModel id="948"/><raDataModel id="949"/><raDataModel id="950"/><raDataModel id="951"/><raDataModel id="952"/><raDataModel id="953"/><raDataModel id="954"/><raDataModel id="955"/>
+      <raDataModel id="956"/><raDataModel id="957"/><raDataModel id="958"/><raDataModel id="959"/><raDataModel id="960"/>
+      <raBoolModel id="970"/><raBoolModel id="971"/><raBoolModel id="972"/><raBoolModel id="973"/><raBoolModel id="974"/><raBoolModel id="975"/>
       <raGaugeModel id="480" modelType="Progress" min="0" max="100" value="0" increment="1" />
       <raDataRequestModel id="430" modelType="vehicle.location" />
       <raDataRequestModel id="431" modelType="mmi.language" />
@@ -74,10 +94,13 @@
       </terminalUI>
       <hmiState id="30" text="Settings">
         <components>
-          <button id="28" action="390" text="Radio with CarPlay" model="444" />
-          <button id="29" action="391" text="NAV opens CarPlay" model="445" />
-          <button id="61" action="417" text="CIC messages" model="447" />
+          <checkbox id="28" action="390" model="970" textModel="444" />
+          <checkbox id="29" action="391" model="971" textModel="445" />
+          <checkbox id="61" action="417" model="972" textModel="447" />
           <button id="31" action="394" text="Dark mode" />
+          <button id="100" action="800" text="Buttons" model="900" />
+          <button id="101" action="801" text="Display" model="901" />
+          <button id="102" action="802" text="Advanced" model="902" />
         </components>
       </hmiState>
       <hmiState id="32" text="Dark mode">
@@ -99,6 +122,87 @@
           <button id="45" action="404" text="--" model="461" />
         </components>
       </hmiState>
+      <!-- the settings menus (settings_menu.h): their texts all come from libcicplay -->
+      <hmiState id="70" text="Buttons"><components>
+        <button id="103" action="803" text="" model="903"/>
+        <button id="104" action="804" text="" model="904"/>
+        <button id="105" action="805" text="" model="905"/>
+        <label id="106" text="" model="906"/>
+      </components></hmiState>
+      <hmiState id="71" text="iDrive keys"><components>
+        <button id="107" action="806" text="" model="907"/>
+        <button id="108" action="807" text="" model="908"/>
+        <button id="109" action="808" text="" model="909"/>
+        <button id="110" action="809" text="" model="910"/>
+        <button id="111" action="810" text="" model="911"/>
+        <button id="112" action="811" text="" model="912"/>
+        <button id="113" action="812" text="" model="913"/>
+        <button id="114" action="813" text="" model="914"/>
+        <label id="115" text="" model="915"/>
+      </components></hmiState>
+      <hmiState id="72" text="Steering wheel"><components>
+        <button id="116" action="814" text="" model="916"/>
+        <button id="117" action="815" text="" model="917"/>
+        <button id="118" action="816" text="" model="918"/>
+        <button id="119" action="817" text="" model="919"/>
+        <button id="120" action="818" text="" model="920"/>
+        <button id="121" action="819" text="" model="921"/>
+        <button id="122" action="820" text="" model="922"/>
+        <checkbox id="123" action="821" model="973" textModel="923"/>
+        <label id="124" text="" model="924"/>
+      </components></hmiState>
+      <hmiState id="73" text="NAV outside CarPlay"><components>
+        <button id="125" action="822" text="" model="925"/>
+        <button id="126" action="823" text="" model="926"/>
+        <button id="127" action="824" text="" model="927"/>
+        <button id="128" action="825" text="" model="928"/>
+        <button id="129" action="826" text="" model="929"/>
+        <label id="130" text="" model="930"/>
+      </components></hmiState>
+      <hmiState id="74" text="Display"><components>
+        <button id="131" action="827" text="" model="931"/>
+        <button id="132" action="828" text="" model="932"/>
+      </components></hmiState>
+      <hmiState id="75" text="Frame rate"><components>
+        <button id="133" action="829" text="" model="933"/>
+        <button id="134" action="830" text="" model="934"/>
+        <button id="135" action="831" text="" model="935"/>
+        <button id="136" action="832" text="" model="936"/>
+        <button id="137" action="833" text="" model="937"/>
+        <label id="138" text="" model="938"/>
+      </components></hmiState>
+      <hmiState id="76" text="Driver's side"><components>
+        <button id="139" action="834" text="" model="939"/>
+        <button id="140" action="835" text="" model="940"/>
+        <label id="141" text="" model="941"/>
+      </components></hmiState>
+      <hmiState id="77" text="Advanced"><components>
+        <button id="142" action="836" text="" model="942"/>
+        <button id="143" action="837" text="" model="943"/>
+        <button id="144" action="838" text="" model="944"/>
+        <button id="145" action="839" text="" model="945"/>
+        <label id="146" text="" model="946"/>
+      </components></hmiState>
+      <hmiState id="78" text="About"><components>
+        <button id="147" action="840" text="" model="947"/>
+        <button id="148" action="840" text="" model="948"/>
+        <button id="149" action="840" text="" model="949"/>
+        <button id="150" action="840" text="" model="950"/>
+        <button id="151" action="840" text="" model="951"/>
+      </components></hmiState>
+      <hmiState id="79" text="Diagnostics"><components>
+        <button id="152" action="841" text="" model="952"/>
+        <button id="153" action="841" text="" model="953"/>
+        <button id="154" action="841" text="" model="954"/>
+        <button id="155" action="841" text="" model="955"/>
+        <button id="156" action="841" text="" model="956"/>
+        <button id="157" action="841" text="" model="957"/>
+      </components></hmiState>
+      <hmiState id="80" text="Workarounds"><components>
+        <checkbox id="158" action="842" model="974" textModel="958"/>
+        <checkbox id="159" action="843" model="975" textModel="959"/>
+        <label id="160" text="" model="960"/>
+      </components></hmiState>
     </hmiStates>
     <events>
       <actionEvent id="402" action="403" />
@@ -106,6 +210,9 @@
       <actionEvent id="407" action="393" />
       <actionEvent id="408" action="399" />
       <actionEvent id="409" action="401" />
+      <actionEvent id="870" action="850"/><actionEvent id="871" action="851"/><actionEvent id="872" action="852"/><actionEvent id="873" action="853"/>
+      <actionEvent id="874" action="854"/><actionEvent id="875" action="855"/><actionEvent id="876" action="856"/><actionEvent id="877" action="857"/>
+      <actionEvent id="878" action="858"/><actionEvent id="879" action="859"/><actionEvent id="880" action="860"/>
     </events>
   </pluginApp>
 </pluginApps>

@@ -119,6 +119,7 @@ enum {
     ACTION_CAR_PAGE = 400, ACTION_CAR_LINE = 404,      /* the main page's Car data button; the page's lines (no-op) */
     MODEL_CAR = 455,                                   /* that button's label (sent by libcicplay) */
     PAGE_CAR = 39, PAGE_CAR_FIRST = 40, EVENT_CAR = 409,   /* lines 40..45, their texts models 456..461 (libcicplay) */
+    ACTION_MENU_FIRST = 800, ACTION_MENU_LAST = 843,   /* the settings menus' buttons: settings_menu.h MENU_ACTION_* */
     MODEL_STATUS = 382,
     MODEL_SCREEN = 386,
     MODEL_BTN_FIRST = 440,   /* 440..443: button labels, in CPL_W_BTN_* order */
@@ -213,12 +214,15 @@ static WideUpdate sh_wide_update = 0;
 static int sh_wide_ok = 0;
 typedef void (*IntUpdate)(bmw::PluginApp* app, unsigned model, int value);
 static IntUpdate sh_int_update = 0;   /* updateModel(unsigned, int), for the gauges; looked up, not linked */
+typedef void (*BoolUpdate)(bmw::PluginApp* app, unsigned model, bool value);
+static BoolUpdate sh_bool_update = 0; /* updateModel(unsigned, bool), for the checkboxes' ticks; the same */
 static void sh_wide_init(void* self) {
     sh_wide_ctor = (WideCtor)dlsym(self, "_ZN3bmw11BasicStringItEC1EPKt");
     sh_wide_dtor = (WideDtor)dlsym(self, "_ZN3bmw11BasicStringItED1Ev");
     sh_wide_update = (WideUpdate)dlsym(self, "_ZN3bmw9PluginApp11updateModelEjRKNS_11BasicStringItEE");
     sh_wide_ok = sh_wide_ctor && sh_wide_dtor && sh_wide_update;
     sh_int_update = (IntUpdate)dlsym(self, "_ZN3bmw9PluginApp11updateModelEji");
+    sh_bool_update = (BoolUpdate)dlsym(self, CPL_UPDATE_BOOL_SYM);
 }
 /* UTF-8 -> UTF-16 units (2- and 3-byte sequences; nothing of ours is outside the BMP). A byte that does not start a
  * complete sequence is taken as the Latin-1 character it is. */
@@ -255,6 +259,12 @@ static void sh_ui(void* a, unsigned m, const char* v) {
         if (!sh_int_update) return;
         ShUiGuard g;
         sh_int_update(app, m, x);
+        return;
+    }
+    if (m >= CPL_MODEL_TICK_FIRST && m <= CPL_MODEL_TICK_LAST) {   /* a checkbox's tick: "1" or "0" */
+        if (!sh_bool_update) return;
+        ShUiGuard g;
+        sh_bool_update(app, m, v[0] == '1');
         return;
     }
     unsigned short w[400];
@@ -332,6 +342,7 @@ typedef void (*HmiSettingFn)(void*, int);
 static HmiLangFn sh_hmi_lang = 0;       /* libcicplay's cicplay_hmi_lang (optional export) */
 static HmiStatusFn sh_hmi_status = 0;   /* libcicplay's cicplay_hmi_status (optional export) */
 static HmiSettingFn sh_hmi_setting = 0; /* libcicplay's cicplay_hmi_setting (optional export) */
+static HmiSettingFn sh_hmi_menu = 0;    /* libcicplay's cicplay_hmi_menu (optional export): the settings menus */
 static const char* sh_own_status = 0;   /* the shim's last own status text (English) while libcicplay is not loaded */
 /* A status text of the shim's own. With libcicplay loaded it goes through it: translated there (the shim has no room
  * for those texts), and kept there as the newest status line, so a language change cannot bring back an older one. */
@@ -378,6 +389,7 @@ static int load_hmi(void* app) {
         const cpl_hmi_ops* ops = cicplay_hmi_bind(&host);
         if (ops && ops->version == CPL_HMI_API_VERSION) {
             sh_hmi_lang = &cicplay_hmi_lang; sh_hmi_status = &cicplay_hmi_status; sh_hmi_setting = &cicplay_hmi_setting;
+            sh_hmi_menu = &cicplay_hmi_menu;
             sh_hmi = ops; ok = 1;
         }
 #else
@@ -392,6 +404,7 @@ static int load_hmi(void* app) {
                     sh_hmi_lang = (HmiLangFn)dlsym(h, "cicplay_hmi_lang");
                     sh_hmi_status = (HmiStatusFn)dlsym(h, "cicplay_hmi_status");
                     sh_hmi_setting = (HmiSettingFn)dlsym(h, "cicplay_hmi_setting");
+                    sh_hmi_menu = (HmiSettingFn)dlsym(h, "cicplay_hmi_menu");
                     sh_hmi = ops; ok = 1;   /* last: onLanguage uses them as soon as it is set */
                 }
                 else { sh_clog("install: libcicplay's cicplay_hmi_bind missing or another API version"); sh_status(app, CPL_MSG_LIB_INCOMPATIBLE); }
@@ -763,6 +776,9 @@ static bool onLogs(void* obj, const bmw::Parcel&) {
 static void sh_setting(void* obj, int which) {
     if (load_hmi(obj) && sh_hmi_setting) sh_hmi_setting(obj, which);
 }
+static void sh_setting_menu(void* obj, int action) {
+    if (load_hmi(obj) && sh_hmi_menu) sh_hmi_menu(obj, action);
+}
 static bool onSetKeeppic(void* obj, const bmw::Parcel&) { sh_setting(obj, 0); return true; }
 static bool onSetNav(void* obj, const bmw::Parcel&) { sh_setting(obj, 1); return true; }
 static bool onSetPopups(void* obj, const bmw::Parcel&) { sh_setting(obj, 2); return true; }
@@ -774,6 +790,14 @@ static bool onSettings(void* obj, const bmw::Parcel&) {
     sh_trigger_event(obj, EVENT_SETTINGS);
     return true;
 }
+/* The settings menus' buttons (settings_menu.h, actions ACTION_MENU_FIRST..ACTION_MENU_LAST): libcicplay, loaded as
+ * the Settings buttons load it, does what the button does, sends the texts and opens the page it leads to. One stub per
+ * action (the Delegate's object is the app, as for every other handler); without libcicplay a press does nothing. */
+template <int A> static bool onMenu(void* obj, const bmw::Parcel&) { sh_setting_menu(obj, A); return true; }
+template <int A> struct MenuAdd {
+    static void to(bmw::PluginApp* app) { MenuAdd<A - 1>::to(app); sh_add(app, A, &onMenu<A>); }
+};
+template <> struct MenuAdd<ACTION_MENU_FIRST - 1> { static void to(bmw::PluginApp*) {} };
 static bool onLocation(void*, const bmw::Parcel& parcel) {
     char text[64];
     if (sh_parcel_text(parcel, text, sizeof text) && sh_hmi) sh_hmi->on_location(text);
@@ -1056,6 +1080,7 @@ extern "C" void* cpl_create(bmw::IDispatcher& dispatcher, const char* name,
     sh_add(app, ACTION_DARK_FIRST + DARK_ALWAYS, &onDarkAlways);
     sh_add(app, ACTION_CAR_PAGE, &onCarPage);
     sh_add(app, ACTION_CAR_LINE, &onCarLine);
+    MenuAdd<ACTION_MENU_LAST>::to(app);
     key_handlers(app);
     ptt_stock_capture(dlopen(0, 2));
     location_init(app);
