@@ -559,6 +559,10 @@ static void cp_forward_key(const unsigned* v, unsigned valid) {
 }
 
 static int cam_page_event(int shown, int is_vis);
+/* A loss of the page within 2 s of the display coming on was dropped. In the car BMW took the screen for the radio
+ * 0.3 s after CarPlay's page came back, and the picture stayed over BMW's screen. Now it is kept and done once the 2 s
+ * are over, if the page is still not ours (hide_pending_tick). */
+static long g_hide_pend_ms = 0;
 static void focus_event(int gained, int has_val) {
     if (g_logs && has_val) clog_val("focus event, gained", gained);
     if (cam_page_event(gained, 0)) return;
@@ -570,7 +574,8 @@ static void focus_event(int gained, int has_val) {
     if (has_val && (g_live_disp ? gained != 0 : gained == 0)) return;
     /* MENU / leaving our page while CarPlay is shown -> back to the car UI (session keeps running). */
     if (g_live_disp) {
-        if ((unsigned long)(mono_ms() - g_live_disp_ms) > 2000UL) { g_live_user = 0; g_focus_left = 1; clog("focus lost -> leave CarPlay display"); }
+        if ((unsigned long)(mono_ms() - g_live_disp_ms) > 2000UL) { g_live_user = 0; g_focus_left = 1; g_hide_pend_ms = 0; clog("focus lost -> leave CarPlay display"); }
+        else { g_hide_pend_ms = mono_ms() | 1; clog("focus lost right after the display came on: done in 2 s if it stays"); }
         return;
     }
     /* Focus came back to the CarPlay page (end of PDC, BACK from the menu...): resume. */
@@ -606,13 +611,24 @@ static void visible_event(int vis) {
     if (!vis) { tilt_release("page hidden"); tui_keys_release("page hidden"); }
     if (cam_page_event(vis, 1)) return;
     if (g_live_disp) {
-        if (!vis && (unsigned long)(mono_ms() - g_live_disp_ms) > 2000UL) { g_live_user = 0; g_focus_left = 1; clog("page 410 hidden -> leave CarPlay display"); }
+        if (!vis && (unsigned long)(mono_ms() - g_live_disp_ms) > 2000UL) { g_live_user = 0; g_focus_left = 1; g_hide_pend_ms = 0; clog("page 410 hidden -> leave CarPlay display"); }
+        else if (!vis) { g_hide_pend_ms = mono_ms() | 1; clog("page 410 hidden right after the display came on: done in 2 s if it stays"); }
+        else g_hide_pend_ms = 0;
         return;
     }
+    if (vis) g_hide_pend_ms = 0;
     if (vis && g_focus_left && g_cp_polling) {
         if (src_away()) { clog("page 410 visible right after another audio source took over -> not a return, CarPlay stays off"); src_page_back(); return; }
         g_focus_left = 0; g_live_user = 1; clog("page 410 visible -> resume CarPlay display");
     }
+}
+/* HMI thread. */
+static void hide_pending_tick() {
+    if (!g_hide_pend_ms) return;
+    if (!g_live_disp) { g_hide_pend_ms = 0; return; }
+    if ((unsigned long)(mono_ms() - g_live_disp_ms) <= 2000UL) return;
+    g_hide_pend_ms = 0;
+    g_live_user = 0; g_focus_left = 1; clog("page 410 still not ours 2 s after the display came on -> leave CarPlay display");
 }
 /* ======================= native HMI services ======================= */
 /* AAPlugin's, with its checks, without its video route: CarPlay's differences are the
@@ -2238,24 +2254,76 @@ static void ent_renew_tick(long now) {
 }
 /* HMI thread, keeppic.on, player playing under another source: 0x80 listed again (our request granted, or CarPlay's
  * source picked in the CIC) ends it and resumes the media; else MEDIA's request for 0x80, when the proxy is free. */
+/* RADIO pressed with CarPlay on the screen and its sound (keeppic.on): BMW picks the radio and opens its
+ * screen; CarPlay's page is brought back once BMW's screen has replaced it (radio_back_tick). g_foreign_asked: the 0x80
+ * request is ours (MEDIA); 0x80 coming back without it (MODE on the wheel, BMW's media menu) opens CarPlay's music. */
+static long g_radio_back_ms = 0;
+static long g_radio_src_ms = 0;                    /* when BMW's radio was first seen as the source */
+static int g_radio_on = 0;                         /* RADIO was pressed: until CarPlay's sound is back, RADIO is BMW's */
+static int g_foreign_asked = 0;
+static volatile int g_mode_back = 0;               /* MODE on the wheel (special function button), with the radio under CarPlay */
+static volatile long g_mode_ms = 0;                 /* the F25's MODE also sends RADIO ~0.2 s later: that RADIO is eaten */
+static volatile int g_media_out = 0;                /* BMW's MEDIA key opened CarPlay's application outside CarPlay */
+static void nav_outside_open();
+static int btn_action_ui(int act);
+static void radio_back_tick(long now) {
+    if (!g_radio_back_ms) return;
+    unsigned long ms = (unsigned long)(now - g_radio_back_ms);
+    /* In the car, brought back before BMW had made the radio the source, BMW took the screen again. Now: once another
+     * source is listed (or keeppic saw it), and 800 ms after that. */
+    if (!g_radio_src_ms && (g_foreign || ent_other_listed() == 1)) g_radio_src_ms = now | 1;
+    if (!g_live_disp && g_radio_src_ms && (unsigned long)(now - g_radio_src_ms) >= 800UL && ms < 10000UL) {
+        g_radio_back_ms = 0; g_radio_src_ms = 0;
+        clog("keeppic: RADIO -> the radio is the source, CarPlay's page again");
+        nav_outside_open();
+    } else if (ms >= 10000UL) { g_radio_back_ms = 0; g_radio_src_ms = 0; clog("keeppic: RADIO: no other source seen in 10 s, CarPlay's page not brought back"); }
+}
 static void foreign_tick(long now) {
     if (ent_listed() == 1) {
-        int paused = g_foreign_paused;
+        int paused = g_foreign_paused, asked = g_foreign_asked;
         foreign_reset();
+        g_foreign_asked = 0; g_radio_on = 0; g_radio_back_ms = 0; g_radio_src_ms = 0;
         g_ent_seen = 1; g_ent_gone_ms = 0; g_ent_other = 0;
         clog("keeppic: 0x80 listed again -> CarPlay's sound back");
         if (paused) foreign_media_key(AP_BUTTON_PLAY, "keeppic: media play to the phone, rc");
+        if (!asked && !g_live_disp && !g_cam && g_cp_input && g_app) {   /* picked in the CIC (MODE, BMW's media menu) */
+            int rc = g_cp_input(CICPLAY_IN_REQUEST_UI, btn_action_ui(CPL_ACT_NOW_PLAYING), 0);
+            clog_val("keeppic: CarPlay picked as the source -> its music screen, rc", rc);
+            nav_outside_open();
+        }
         return;
     }
     if (!g_foreign_back || !voice_lib() || g_v.st != V_IDLE || !g_iba.ready || g_iba_suspended || g_iba.pending() ||
         prompt_in_flight() || g_iba.stopping) return;
-    g_foreign_back = 0;
+    g_foreign_back = 0; g_foreign_asked = 1;
     clog("keeppic: MEDIA -> request audio 0x80 again");
     if (!voice_issue(V_MEDIA, CONN_ENT, now)) clog("keeppic: the 0x80 request was not sent");
 }
 static void bg_tick(void* app, NativeBackend& b, long now) {
     if (g_auto_player.phase == AUTO_STARTING && ent_listed() == 1) g_ent_seen = 1;
-    if (g_auto_player.phase != AUTO_PLAYING) { g_show_pending = 0; return; }
+    if (g_auto_player.phase != AUTO_PLAYING) { g_show_pending = 0; g_radio_back_ms = 0; g_radio_on = 0; g_mode_back = 0; return; }
+    hide_pending_tick();
+    hide_pending_tick();
+    radio_back_tick(now);
+    if (g_media_out) {                                     /* BMW's MEDIA key outside CarPlay: CarPlay's music screen, its sound */
+        g_media_out = 0;
+        if (g_keeppic && g_cp_input && g_app && voice_session() && !g_cam && !cam_view()) {
+            if (g_foreign && !g_foreign_back) g_foreign_back = 1;
+            g_radio_back_ms = 0; g_radio_src_ms = 0;
+            int rc = g_cp_input(CICPLAY_IN_REQUEST_UI, btn_action_ui(CPL_ACT_NOW_PLAYING), 0);
+            clog_val("keeppic: MEDIA on BMW's screens -> CarPlay's music screen (its sound back if the radio plays), rc", rc);
+            if (!g_live_disp) nav_outside_open();
+        }
+    }
+    if (g_mode_back) {                                     /* MODE with the radio under CarPlay: as MEDIA from BMW's screens */
+        g_mode_back = 0;
+        if (g_keeppic && g_foreign && g_cp_input && g_app && voice_session()) {
+            if (!g_foreign_back) g_foreign_back = 1;
+            int rc = g_cp_input(CICPLAY_IN_REQUEST_UI, btn_action_ui(CPL_ACT_NOW_PLAYING), 0);
+            clog_val("keeppic: MODE -> CarPlay's sound back and its music screen, rc", rc);
+            if (!g_live_disp) nav_outside_open();
+        }
+    }
     if (g_foreign) foreign_tick(now);
     else if (ent_lost(now)) {
         if (!(g_keeppic && media_held())) {
@@ -3512,6 +3580,47 @@ static void roller_install(void* self) {
     }
     g_rol_logged = 0;
 }
+/* MODE on the steering wheel. In the car, MODE with the radio under CarPlay changed no source and reached
+ * nothing of ours. HmiMain has two "special function" buttons on the wheel's proxies; which one is MODE is not known, so
+ * both are watched: HmiMain's handler always runs first (nothing is taken from BMW), the value it decoded is logged when
+ * it changes, and a press (1) with the radio under CarPlay (keeppic.on) asks bg_tick for CarPlay's sound and its music. */
+static const char* const kSfVtable[2] = {"_ZTVN22CPxyControlElementsMFL22CSpecialFunctionButtonE",
+                                         "_ZTVN22CPxyControlElementsMFL23CSpecialFunctionButton2E"};
+static unsigned long* g_sf_slot[2] = {0, 0};
+static unsigned long g_sf_orig[2] = {0, 0};
+static int g_sf_last[2] = {0, 0};
+static int g_sf_logged = 0;
+static int sf_hook(int k, void* self, void* msg) {
+    int op = *((const unsigned char*)msg + 8);
+    int rc = ((MsgHandler)g_sf_orig[k])(self, msg);
+    if (op != 12 || rc != 1) return rc;
+    int v = *((const unsigned char*)self + 124);
+    if (v == g_sf_last[k]) return rc;
+    g_sf_last[k] = v;
+    if (g_sf_logged < 60) { ++g_sf_logged; clog_val(k ? "KEY special function 2 (MODE?)" : "KEY special function 1 (MODE?)", v); }
+    if (v == 1 && g_keeppic && g_foreign) { g_mode_back = 1; g_mode_ms = mono_ms() | 1; }
+    return rc;
+}
+static int sf_hook_1(void* self, void* msg) { return sf_hook(0, self, msg); }
+static int sf_hook_2(void* self, void* msg) { return sf_hook(1, self, msg); }
+static void sf_install(void* self) {
+    for (int k = 0; k < 2; ++k) {
+        if (g_sf_slot[k]) continue;
+        unsigned long* vt = self ? (unsigned long*)dlsym(self, kSfVtable[k]) : 0;
+        unsigned long* slot = vt ? vt + 8 : 0;
+        unsigned long h = slot ? *slot : 0;
+        int ok = h >= 0x08040000UL && h < 0x0a000000UL && !(h & 1);
+        if (ok) { g_sf_orig[k] = h; g_sf_slot[k] = slot; *slot = (unsigned long)(k ? &sf_hook_2 : &sf_hook_1); }
+        clog_val(k ? "special function 2 hook (watch only)" : "special function 1 hook (watch only)", ok ? 1 : (int)h);
+    }
+}
+static void sf_restore() {
+    for (int k = 0; k < 2; ++k) {
+        if (!g_sf_slot[k]) continue;
+        if (*g_sf_slot[k] == (unsigned long)(k ? &sf_hook_2 : &sf_hook_1)) *g_sf_slot[k] = g_sf_orig[k];
+        g_sf_slot[k] = 0;
+    }
+}
 static void roller_restore() {
     for (int k = 0; k < 2; ++k) {
         if (!g_rol_slot[k]) continue;
@@ -3897,6 +4006,7 @@ struct NavMmState {
     unsigned long ra[NAV_MAX_SITES];  /* return addresses of the NAV function's setActiveApp calls */
     int app[NAV_MAX_SITES];           /* the application each one opens */
     int nsites, scanned;
+    unsigned long sw_lo, sw_hi;       /* the main-menu key switch (NAV's scan): its setActiveApp 6 is the MEDIA key */
 };
 static NavMmState g_nm;
 static volatile long g_nm_last_ms = 0;  /* mono_ms of the last NAV taken from the main menu, 0 none */
@@ -4084,6 +4194,33 @@ static int tui_key_hook(void* self, unsigned key, int pressed, int is_long, int*
         clog_btn_action(bname, cpl_action_name(out), "outside CarPlay (its page on the release)", rc);
         return 1;
     }
+    /* keeppic.on: RADIO with CarPlay on the screen and its sound: BMW picks the radio, then CarPlay's page
+       comes back (radio_back_tick); with the radio already under CarPlay, RADIO opens BMW's radio screen as before. */
+    if (btn == CPL_BTN_RADIO && g_mode_ms) {               /* the RADIO that MODE sends after itself: not the driver's RADIO */
+        if ((unsigned long)(mono_ms() - g_mode_ms) < 1500UL) { if (pressed) clog("keeppic: RADIO right after MODE -> eaten"); return 1; }
+        g_mode_ms = 0;
+    }
+    if (btn == CPL_BTN_RADIO && g_radio_on) {               /* the radio already asked for: RADIO is BMW's (its radio screen) */
+        g_radio_back_ms = 0; g_radio_src_ms = 0;
+        if (pressed) clog("keeppic: RADIO again -> BMW's radio screen");
+        return ((TuiKeyFn)g_tk.orig)(self, key, pressed, is_long, steps);
+    }
+    if (btn == CPL_BTN_RADIO && g_keeppic && g_live_disp && !g_cam && !g_foreign && g_app && voice_session()) {
+        g_radio_back_ms = mono_ms() | 1; g_radio_src_ms = 0; g_radio_on = 1;
+        clog("keeppic: RADIO with CarPlay on the screen -> the radio plays, CarPlay's page comes back");
+        return ((TuiKeyFn)g_tk.orig)(self, key, pressed, is_long, steps);
+    }
+    /* keeppic.on: MEDIA with the radio under CarPlay and CarPlay not on the screen: CarPlay's sound back and
+       its music screen (BMW's media menu does not open). */
+    if (btn == CPL_BTN_MEDIA && g_keeppic && g_foreign && !g_live_disp && !g_cam && !cam_view() && g_cp_input && g_app &&
+        voice_session()) {
+        if (!g_foreign_back) { g_foreign_back = 1; auto_request(0); }
+        g_radio_back_ms = 0; g_radio_src_ms = 0;
+        int rc = g_cp_input(CICPLAY_IN_REQUEST_UI, btn_action_ui(CPL_ACT_NOW_PLAYING), 0);
+        sl.swallowed = 1; sl.outside_armed = 1;
+        clog_btn_action(bname, "now_playing", "outside CarPlay, with the radio: CarPlay's sound back, its page on the release", rc);
+        return 1;
+    }
     int act = cpl_button_effective_tui(btn_cfg(), btn, g_tk.appmgr_ok);
     /* Stock RADIO while CarPlay is shown: leave first, then the stock handler (radio screen and source) as before.
      * Not with keeppic.on: the player goes on under the radio (bg_tick, g_foreign), its picture kept. */
@@ -4267,6 +4404,12 @@ static int nav_mm_set_hook(void* self, int app) {
         b[n] = 0; clog(b);
     }
     if (i < g_nm.nsites && nav_mm_take(self, app)) return 1;
+    /* BMW's MEDIA key from its radio screen (keys there never reach the TUI key hook) opens CarPlay's application,
+     * whose page is the CarPlay menu: CarPlay's music screen is asked for after it (bg_tick) */
+    if (app == 6 && i >= g_nm.nsites && g_nm.sw_lo && ra >= g_nm.sw_lo && ra < g_nm.sw_hi && g_keeppic && !g_live_disp) {
+        g_media_out = 1;
+        clog("keeppic: BMW's MEDIA key opened CarPlay's application");
+    }
     return ((int (*)(void*, int))g_nm.orig)(self, app);
 }
 static void nav_mm_install() {
@@ -4296,6 +4439,7 @@ static void nav_mm_install() {
         }
         t[n] = 0; clog(t);
         g_nm.nsites = r.nsites;
+        if (rc == NAV_SCAN_OK && r.hk_switch && r.nav_end > r.hk_switch) { g_nm.sw_lo = r.hk_switch; g_nm.sw_hi = r.nav_end; }
     }
     if (!g_nm.nsites) return;
     unsigned long* slot = (unsigned long*)g_tk.appmgr_vptr + 5;   /* _ZTV22CHmiApplicationManager + 0x1c */
@@ -4754,6 +4898,7 @@ static void keys_install() {
         if (ok && g_kh_next[k]) clog_val(k ? "keys panel: in front of another plugin's hook" : "keys mfl: in front of another plugin's hook", (int)g_kh_next[k]);
     }
     roller_install(self);
+    sf_install(self);
     tuiv_install(self);
     gps_install(self);
 }
@@ -4771,6 +4916,7 @@ static void keys_restore() {
     for (int k = 0; k < 2; ++k)
         if (g_key_btn[k].swallowed || g_key_btn[k].held_btn_p1) mfl_btn_release_held(&g_key_btn[k], "skip key", "session end");
     roller_restore();
+    sf_restore();
     ptt_restore();
     tel_restore();
     tui_key_restore();
