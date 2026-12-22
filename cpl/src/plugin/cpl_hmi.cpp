@@ -674,6 +674,11 @@ static void dark_tick(long);
 static void stats_tick(long);
 static void cardata_tick(long);
 static volatile int g_car_open = 0;                        /* the Performance page is open: the worker keeps ticking */
+#include "tires.h"
+static void tires_tick(long);
+static void tires_write();
+static char g_tires_out[TR_FILE];                          /* tires.txt's new text and its length, for the worker (g_auto_mtx) */
+static unsigned g_tires_out_n = 0;
 static int auto_is_shutdown();
 static void auto_fail_control(const char*);
 static const char* volatile g_iba_msg = "";
@@ -2468,7 +2473,8 @@ static void auto_tick(void* app) {
         prompt_tick(app, now);
         bg_tick(app, b, now);
         dark_tick(now);
-        cardata_tick(now);   /* first: it reads the wheels' speed and the unit stats_tick uses */
+        tires_tick(now);
+        cardata_tick(now);   /* before stats_tick: it reads the wheels' speed and the unit stats_tick uses */
         stats_tick(now);
     }
     {   /* player ended: tell the poll thread */
@@ -2521,7 +2527,10 @@ static int ao_waits();
 static void* auto_worker(void*) {
     struct timespec pause = {0, 250000000}; long waiting = 0; int queue_failed = 0, told_late = 0, prep_wait = 0;
     for (;;) {
-        pthread_mutex_lock(g_auto_mtx); int shutdown = g_auto_shutdown, need = g_auto_need_tick || g_auto_command || g_hmi_jobs || g_car_open; pthread_mutex_unlock(g_auto_mtx);
+        tires_write();
+        pthread_mutex_lock(g_auto_mtx);
+        int shutdown = g_auto_shutdown, need = g_auto_need_tick || g_auto_command || g_hmi_jobs || g_car_open || g_tires_out_n;
+        pthread_mutex_unlock(g_auto_mtx);
         int finish = shutdown, idle = !shutdown && !need && !auto_pending();
         if (idle) finish = 1;
         if (!finish && auto_pending()) {
@@ -4080,12 +4089,15 @@ static void cardata_install(void* self) {
  * a wheel turns (every 10 s otherwise): the speeds, the bars, CSteeringWheelAngle's and CAccelerationVehicle's bytes and
  * the GPS speed (CPos_Position, CGPS_RawData), to check the units. Only HmiMain's own requests. */
 enum { MODEL_PEAK = 457, MODEL_TRAC_BAR = 462, MODEL_TRAC_TEXT = 464, TRAC_TEXT_MS = 500, TRAC_LOG_MS = 1000,
-       TRAC_LOG_IDLE_MS = 10000, TRAC_ASK_MS = 3000, TRAC_ASK_RARE_MS = 30000, TRAC_SIG_N = 3 };
+       TRAC_LOG_IDLE_MS = 10000, TRAC_ASK_MS = 3000, TRAC_ASK_RARE_MS = 30000 };
+enum { TRAC_WHEELS, TRAC_STEER, TRAC_ACCEL, TRAC_TIRES, TRAC_CLOCK, TRAC_SIG_N };   /* the last two: tires_tick */
 struct TracSig { unsigned short at, fn; unsigned char bytes; const char* vt; };
 static const TracSig kTracSig[TRAC_SIG_N] = {
     {8480, 0x712, 24, "_ZTVN11CPxyVehicle11CWheelSpeedE"},
     {6740, 0x505, 24, "_ZTVN11CPxyVehicle19CSteeringWheelAngleE"},
-    {6344, 0x500, 20, "_ZTVN11CPxyVehicle20CAccelerationVehicleE"}};
+    {6344, 0x500, 20, "_ZTVN11CPxyVehicle20CAccelerationVehicleE"},
+    {2104, 0x207, 20, "_ZTVN11CPxyVehicle10CRDCValuesE"},
+    {4756, 0, 32, "_ZTVN18CPxyKombiInterface13CShowTimeDateE"}};      /* the cluster's proxy; HmiMain attaches it itself */
 struct TracState { unsigned long vptr; char* told; long ask; unsigned char added, there; };
 static TracState g_trac[TRAC_SIG_N];
 /* The wheels' mean speed (cm/s) and when it was read (HMI thread only: trac_tick writes, speed_now reads). */
@@ -4114,7 +4126,12 @@ static void trac_reset() {
     g_peak.side_prev = g_peak.brake_prev = 0;
     g_trac_text_at = 0; g_trac_log_at = 0;
 }
-/* The signal, once it has a value (0 otherwise); attached, told and asked as needed. */
+/* HmiMain's proxy (CAR_PX_*) while it is connected, else 0. */
+static char* car_proxy(int i) {
+    char* p = (char*)((void* (*)(int))kCarProxy1121A[i].get.at)(0);
+    return p && *(unsigned long*)p == g_car_px_vptr[i] && *(int*)(p + 88) == 2 && *(void**)(p + 52) ? p : 0;
+}
+/* The signal of proxy p, once it has a value (0 otherwise); attached, told and asked as needed. */
 static char* trac_sig(int i, char* p, long now) {
     const TracSig& s = kTracSig[i];
     TracState& st = g_trac[i];
@@ -4163,19 +4180,78 @@ static unsigned trac_bytes(char* b, unsigned n, const char* sig, unsigned from, 
     for (unsigned j = from; j < to; ++j) { unsigned char c = (unsigned char)sig[j]; b[n++] = ' '; b[n++] = hx[c >> 4]; b[n++] = hx[c & 15]; }
     return n;
 }
-/* ---- the Performance page's g-force circle and chart (CPPlugin.xml states 520 and 540) ----
+/* ---- the tire pressures (tires.h; CPPlugin.xml state 540 shows them) ----
+ * Read once a second while one of the Performance pages is open and every 10 s while CarPlay's display runs, so that a
+ * drive is kept without opening the page; then not in the first minute (the CIC's start-up load). The date and time are the
+ * cluster's own (CShowTimeDate). tires.txt: read once, written by the worker when a drive's first values come, every 10
+ * minutes and when the values end. Only HmiMain's own requests, as for the page. HMI thread, tires_write apart. */
+enum { TIRES_MS = 1000, TIRES_REST_MS = 10000, TIRES_WAIT_MS = 60000, TIRES_SAVE_MS = 600000 };
+static Tires g_tires;                                     /* all 0 */
+static int g_tires_loaded = 0, g_tires_changed = 0;       /* changed: since the page was last sent */
+static long g_tires_first = 0, g_tires_at = 0, g_tires_saved = 0;
+static void tires_tick(long now) {
+    if (!now) now = 1;
+    if (!g_tires_first) g_tires_first = now;
+    if (!g_car_open && now - g_tires_first < TIRES_WAIT_MS) return;
+    if (g_tires_at && now - g_tires_at < (g_car_open ? TIRES_MS : TIRES_REST_MS)) return;
+    g_tires_at = now;
+    if (!g_car_installed) cardata_install(dlopen(0, 2));
+    if (!g_car_ok) return;
+    if (!g_tires_loaded) {
+        char t[TR_FILE]; int f = open(CPL_TIRES_TXT, 0 /* O_RDONLY */), n = f < 0 ? 0 : read(f, t, sizeof t);
+        if (f >= 0) close(f);
+        tr_load(&g_tires, t, n < 0 ? 0 : (unsigned)n);
+        g_tires_loaded = g_tires_changed = 1;
+        clog_val("tires: drives kept", g_tires.n);
+    }
+    static const unsigned char none[TR_WHEELS] = {TR_RAW_NONE, TR_RAW_NONE, TR_RAW_NONE, TR_RAW_NONE};
+    const unsigned char* v = (const unsigned char*)trac_sig(TRAC_TIRES, car_proxy(CAR_PX_VEHICLE), now);
+    const char* clock = trac_sig(TRAC_CLOCK, car_proxy(CAR_PX_KOMBI), now);
+    unsigned day = 0, min = 0;
+    if (clock) {
+        const unsigned char* c = (const unsigned char*)clock;
+        if (c[132] < 24 && c[133] < 60) { day = tr_day(trac_u16(clock, 142), c[140], c[135]); min = c[132] * 60u + c[133]; }
+    }
+    int live = g_tires.live, drives = g_tires.n;
+    if (tr_feed(&g_tires, v ? v + 126 : none, day, min)) g_tires_changed = 1;
+    int turn = live != g_tires.live || drives != g_tires.n;   /* the values came or ended, or a drive began */
+    if (g_logs && turn) {
+        char b[112]; unsigned n = put_str(b, 0, "tires: values "); n = put_int(b, n, g_tires.live); n = put_str(b, n, ", raw");
+        for (int i = 0; i < TR_WHEELS; ++i) { b[n++] = ' '; n = put_int(b, n, g_tires.now[i]); }
+        n = put_str(b, n, ", day "); n = put_int(b, n, (int)day); n = put_str(b, n, " minute "); n = put_int(b, n, (int)min);
+        n = put_str(b, n, ", drives kept "); n = put_int(b, n, g_tires.n); b[n] = 0; clog(b);
+    }
+    if (!g_tires.dirty || (!turn && g_tires_saved && now - g_tires_saved < TIRES_SAVE_MS)) return;
+    g_tires.dirty = 0; g_tires_saved = now;
+    pthread_mutex_lock(g_auto_mtx);
+    g_tires_out_n = tr_save(&g_tires, g_tires_out, sizeof g_tires_out);
+    pthread_mutex_unlock(g_auto_mtx);
+}
+/* The worker thread: a disk may take its time. */
+static int file_replace(const char* path, const char* tmp, const char* text, unsigned n);
+static void tires_write() {
+    static char t[TR_FILE];
+    pthread_mutex_lock(g_auto_mtx);
+    unsigned n = g_tires_out_n;
+    for (unsigned i = 0; i < n; ++i) t[i] = g_tires_out[i];
+    g_tires_out_n = 0;
+    pthread_mutex_unlock(g_auto_mtx);
+    if (n && !file_replace(CPL_TIRES_TXT, CPL_TIRES_TXT ".new", t, n)) clog("tires: " CPL_TIRES_TXT " could not be written");
+}
+/* ---- the Performance page's g-force circle and charts (CPPlugin.xml states 520, 540 and 560) ----
  * The circle and its dot are two pictures, made and sent once, when the page opens (0.12 s on the car); then only the dot's
  * place is sent. (Drawing the circle with its dot again for each move looked the same and took those 0.12 s of the HMI
- * thread every time.) The chart, a test, is BMW's own bar chart, a bar a second.
+ * thread every time.) The tire pressures and the speed are BMW's own bar chart (tires.h, speed_chart.h).
  * Fed by trac_tick, so 1121A only. HMI thread. HmiMain copies a picture and a table before updateModel returns: ours are
  * freed at once. bmw::Image is 32 bytes and has no exported destructor: its two members' are called, the stream at 4 and
  * the string at 0. A table is a map of cells (row * columns + column), each an 8-byte object holding a UTF-16 text, as
  * BMW's lists get theirs. */
 #include "gforce_circle.h"
-#include "gforce_chart.h"
-enum { VIEW_DOT = 2, VIEW_CHART = 3 };                     /* cpl_hmi_api.h on_car; 1: the Performance page itself */
-enum { MODEL_VIEW_LINE = 481, MODEL_VIEW_CHART_LINE = 483, MODEL_VIEW_CIRCLE = 484, MODEL_VIEW_DOT = 485,
-       MODEL_VIEW_CHART = 487, MODEL_VIEW_DOT_TEXT = 488, VIEW_DOT_PICTURE = 523 };
+#include "speed_chart.h"
+enum { VIEW_DOT = 2, VIEW_TIRES = 3, VIEW_SPEED = 4 };     /* cpl_hmi_api.h on_car; 1: the Performance page itself */
+enum { MODEL_VIEW_LINE = 481, MODEL_VIEW_CIRCLE = 484, MODEL_VIEW_DOT = 485, MODEL_VIEW_DOT_TEXT = 488, VIEW_DOT_PICTURE = 523,
+       MODEL_TIRES = 487, MODEL_TIRES_LINE = 490, MODEL_TIRES_WHEEL = 491,   /* 491..494: a text a wheel */
+       MODEL_SPEED_CHART_LINE = 495, MODEL_SPEED_CHART = 498 };
 typedef void (*ViewObj)(void*);
 typedef void (*ViewSend)(void* app, unsigned model, const void* object);
 struct ViewFns {
@@ -4194,7 +4270,8 @@ static ViewFns g_vf;
 static int g_vf_looked = 0, g_vf_image = 0, g_vf_table = 0;
 static int g_view = 0, g_view_fresh = 0;                  /* what is open; nothing of it sent yet */
 static GcDot g_view_dot = {0, 0};
-static GChart g_chart;                                    /* all 0: gch_feed starts it */
+static SChart g_speeds;                                   /* all 0 */
+static int g_speeds_changed = 0;                          /* since the chart was last sent */
 static long g_view_text_at = 0;
 static char g_view_line[64], g_view_text[2][48];
 static unsigned char g_view_png[GC_PNG_CAP], g_view_rows[2 * 4 * GC_SIZE];
@@ -4238,15 +4315,17 @@ static void view_picture(unsigned model, int size, PngRowFn row) {
     k = put_int(b, k, (int)n); k = put_str(b, k, " bytes, made in "); k = put_int(b, k, (int)(t1 - t0));
     k = put_str(b, k, " ms, sent in "); k = put_int(b, k, (int)(t2 - t1)); k = put_str(b, k, " ms"); b[k] = 0; clog(b);
 }
-static void view_chart() {
+static unsigned tires_cell(int i) { return tr_cell(&g_tires, i); }
+static unsigned speeds_cell(int i) { return sch_cell(&g_speeds, i); }
+static void view_chart(unsigned model, int rows, unsigned (*value)(int)) {
     static unsigned long map[16];                         /* 24 bytes, made once */
     static int made = 0;
     if (!g_vf_table || !g_app) return;
     long t0 = mono_ms();
     if (!made) { g_vf.map(map, 10); made = 1; }
     else g_vf.map_clear(map);
-    for (unsigned i = 0; i < GCH_N; ++i) {
-        char d[12]; unsigned short w[12]; unsigned n = put_int(d, 0, (int)gch_cell(&g_chart, (int)i)), k;
+    for (unsigned i = 0; i < (unsigned)rows; ++i) {
+        char d[12]; unsigned short w[12]; unsigned n = put_int(d, 0, (int)value((int)i)), k;
         for (k = 0; k < n; ++k) w[k] = (unsigned char)d[k];
         w[n] = 0;
         void** cell = (void**)g_vf.make(8);
@@ -4257,8 +4336,8 @@ static void view_chart() {
     }
     unsigned long table[4] = {0, 0, 0, 0};                /* 8 bytes */
     g_vf.table(table, map, 1);
-    g_vf.send_table(g_app, MODEL_VIEW_CHART, table);
-    if (g_view_fresh) clog_val("g-force view: chart sent, ms", (int)(mono_ms() - t0));
+    g_vf.send_table(g_app, model, table);
+    if (g_view_fresh) clog_val("performance view: chart sent, ms", (int)(mono_ms() - t0));
 }
 static void view_line(int model, const char* t) {
     if (str_eq(t, g_view_line) || !g_host.ui) return;
@@ -4269,18 +4348,27 @@ static void view_line(int model, const char* t) {
 static void view_open(int view) {
     g_view = view; g_view_fresh = 1; g_view_text_at = 0;
     g_view_line[0] = g_view_text[0][0] = g_view_text[1][0] = 0;
-    if (view >= VIEW_DOT) { view_look(); clog_val("g-force view opened (2 circle, 3 chart)", view); }
+    if (view >= VIEW_DOT) { view_look(); clog_val("performance view opened (2 circle, 3 tires, 4 speed)", view); }
 }
-static void view_tick(long now, int lat, int lon, int have) {
-    int bar = gch_feed(&g_chart, now, lat, lon, have);    /* on every one of the pages: the chart opens with the seconds before it */
+static void view_tick(long now, int lat, int lon, int have, long cms, int speed) {
+    if (sch_feed(&g_speeds, now, cms, speed)) g_speeds_changed = 1;   /* on every one of the pages: the chart opens with the seconds before it */
     if (g_view < VIEW_DOT) return;
     int text = !g_view_text_at || now - g_view_text_at >= TRAC_TEXT_MS;
     char t[64];
     if (text) g_view_text_at = now ? now : 1;
-    if (g_view == VIEW_CHART) {
-        if (bar || g_view_fresh) view_chart();
-        if (text) { gch_text(&g_chart, t, sizeof t); view_line(MODEL_VIEW_CHART_LINE, t); }
-        g_view_fresh = 0;
+    if (g_view == VIEW_TIRES) {
+        if (!g_view_fresh && !g_tires_changed) return;
+        view_chart(MODEL_TIRES, TR_N, &tires_cell);
+        tr_line(&g_tires, t, sizeof t); view_line(MODEL_TIRES_LINE, t);
+        for (int w = 0; w < TR_WHEELS; ++w) { tr_wheel_text(&g_tires, w, t, sizeof t); ui(g_app, MODEL_TIRES_WHEEL + w, t); }
+        g_tires_changed = g_view_fresh = 0;
+        return;
+    }
+    if (g_view == VIEW_SPEED) {
+        if (!text || (!g_view_fresh && !g_speeds_changed)) return;
+        view_chart(MODEL_SPEED_CHART, SCH_N, &speeds_cell);
+        sch_text(&g_speeds, t, sizeof t); view_line(MODEL_SPEED_CHART_LINE, t);
+        g_speeds_changed = g_view_fresh = 0;
         return;
     }
     GcDot d; gc_dot(&d, lat, lon);
@@ -4298,14 +4386,12 @@ static void view_tick(long now, int lat, int lon, int have) {
     }
 }
 static void trac_tick(long now) {
-    char* p = (char*)((void* (*)(int))kCarProxy1121A[CAR_PX_VEHICLE].get.at)(0);
-    int up = p && *(unsigned long*)p == g_car_px_vptr[CAR_PX_VEHICLE] && *(int*)(p + 88) == 2 && *(void**)(p + 52);
-    if (!up) p = 0;
-    char* w = trac_sig(0, p, now);
+    char* p = car_proxy(CAR_PX_VEHICLE);
+    char* w = trac_sig(TRAC_WHEELS, p, now);
     unsigned v[4] = {0, 0, 0, 0};
     if (w) for (int k = 0; k < 4; ++k) v[k] = trac_u16(w, 126 + 2 * k);
     if (w) { g_ws_cms = ws_cms(ws_avg4(v[0], v[1], v[2], v[3])); g_ws_at = now ? now : 1; g_ws_ok = 1; }
-    char* ac = trac_sig(2, p, now);
+    char* ac = trac_sig(TRAC_ACCEL, p, now);
     int lon = 0, lat = 0;
     if (ac) {
         const unsigned char* a = (const unsigned char*)ac;
@@ -4314,7 +4400,7 @@ static void trac_tick(long now) {
     perf_peak_feed(&g_peak, lat, lon, ac != 0);
     trac_send_bar(0, ac ? gf_bar(lat) : 50);
     trac_send_bar(1, ac ? gf_bar(lon) : 50);
-    view_tick(now, lat, lon, ac != 0);
+    view_tick(now, lat, lon, ac != 0, w ? (long)g_ws_cms : 0, w != 0);
     int pos_ok = 0, raw_ok = 0; short pos_spd = 0, raw_spd = 0; long pos_age = -1, raw_age = -1;
     if (g_gps_mtx_ready) pthread_mutex_lock(g_gps_mtx);
     if (g_pos_raw.captured) { pos_ok = g_pos_raw.valid; pos_spd = g_pos_raw.spd; pos_age = now - g_pos_raw.at_ms; }
@@ -4327,7 +4413,7 @@ static void trac_tick(long now) {
         gf_text(t, sizeof t, GF_LONG, lon, ac != 0); line_send(MODEL_TRAC_TEXT + 1, g_trac_text[1], t);
         perf_peak_text(&g_peak, t, sizeof t); line_send(MODEL_PEAK, g_peak_text, t);
     }
-    char* st = trac_sig(1, p, now);
+    char* st = trac_sig(TRAC_STEER, p, now);
     int moving = v[0] || v[1] || v[2] || v[3];
     if (!g_logs || (g_trac_log_at && now - g_trac_log_at < (moving ? TRAC_LOG_MS : TRAC_LOG_IDLE_MS))) return;
     g_trac_log_at = now ? now : 1;
@@ -4517,7 +4603,7 @@ static void perf_resend() {
     g_launch_text[0] = g_qm_text[0] = 0; g_stats_resend = 1;
     speed_line();
 }
-/* The Performance page, its circle or its chart opened (1..3) or closed (0): the page's focus events, from CPPlugin (HMI
+/* The Performance page, its circle or a chart opened (1..4) or closed (0): the page's focus events, from CPPlugin (HMI
  * thread). Opening:
  * the checks (once), every line sent again, and the worker queuing auto_tick while the page stays open.
  * No CarPlay session is needed: the load that comes before (the page's focus loads this library as the Settings
@@ -4542,14 +4628,14 @@ static void hmi_on_car(void*, int open) {
     trac_reset();
     g_stats_resend = 1;
     launch_reset();
-    g_car_read = 0; g_car_opened = mono_ms();
+    g_car_read = 0; g_car_opened = mono_ms(); g_tires_at = 0;
     speed_line();
     if (!g_car_ok) { clog("car data: page opened, nothing read (car data ready=0)"); return; }
     view_open(open);
     car_set_open(1);
     clog("car data: page opened");
     if (g_logs) {
-        char b[80]; unsigned n = put_str(b, 0, "g-force: on, "); n = put_int(b, n, g_trac_found); n = put_str(b, n, " of 3 signals recognised");
+        char b[80]; unsigned n = put_str(b, 0, "g-force: on, "); n = put_int(b, n, g_trac_found); n = put_str(b, n, " of "); n = put_int(b, n, TRAC_SIG_N); n = put_str(b, n, " signals recognised");
         b[n] = 0; clog(b);
     }
     if (g_svy_on && g_logs) {

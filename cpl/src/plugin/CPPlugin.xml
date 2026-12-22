@@ -201,6 +201,7 @@
       <raAction id="470" />
       <hmiAction id="471" target="520" />
       <hmiAction id="473" target="540" />
+      <hmiAction id="474" target="560" />
     </actions>
     <models>
       <raDataModel id="456" />
@@ -212,14 +213,23 @@
       <raDataModel id="466" />
       <raDataModel id="468" />
       <raDataModel id="469" />
-      <!-- the g-force circle's and chart's -->
+      <!-- the g-force circle's -->
       <raDataModel id="481" />
-      <raDataModel id="483" />
       <raImageModel id="484" />
       <raImageModel id="485" />
-      <raChartModel id="487" />
       <raDataModel id="488" />
       <raDataModel id="489" />
+      <!-- the tire pressures' and the speed chart's -->
+      <raChartModel id="487" />
+      <raDataModel id="490" />
+      <raDataModel id="491" />
+      <raDataModel id="492" />
+      <raDataModel id="493" />
+      <raDataModel id="494" />
+      <raDataModel id="495" />
+      <raDataModel id="496" />
+      <raDataModel id="497" />
+      <raChartModel id="498" />
     </models>
     <hmiStates>
       <hmiState id="500" text="Performance">
@@ -243,12 +253,12 @@
             <properties><property id="3" value="false" /></properties>
           </button>
           <button id="508" action="471" text="G-force circle" />
-          <button id="510" action="473" text="Test: chart" />
+          <button id="510" action="473" text="Tire pressures" />
+          <button id="511" action="474" text="Speed chart" />
         </components>
       </hmiState>
-      <!-- The g-force circle (gforce_circle.h) and, as a test, a chart (gforce_chart.h). Only the first row of each is laid
-           out by BMW's rules; properties 20 and 21 put the others at x and y below the title, 9 and 10 are width and
-           height. -->
+      <!-- The g-force circle (gforce_circle.h). Only the first row of this page and the next two is laid out by BMW's
+           rules; properties 20 and 21 put the others at x and y below the title, 9 and 10 are width and height. -->
       <hmiState id="520" text="G-force circle">
         <components>
           <button id="521" action="470" text="--" model="481" />
@@ -273,13 +283,48 @@
           </label>
         </components>
       </hmiState>
-      <hmiState id="540" text="G-force, 80 seconds">
+      <!-- The two charts (tires.h, speed_chart.h). HmiMain's chart needs all six axis values, takes xAxisStep for the y
+           axis too, and has room for 16 bars. It hides what comes before it: the texts come after, the first on the
+           knob's row. -->
+      <hmiState id="540" text="Tires, psi">
         <components>
-          <button id="541" action="470" text="--" model="483" />
-          <!-- HmiMain needs all six axis values; it takes xAxisStep for the y axis too, and numbers the x axis every 20 -->
-          <chart id="542" model="487" xAxisMin="0" xAxisMax="80" yAxisMin="0" yAxisMax="60" xAxisStep="20" yAxisStep="10">
+          <button id="541" action="470" text="" />
+          <chart id="542" model="487" xAxisMin="0" xAxisMax="16" yAxisMin="0" yAxisMax="50" xAxisStep="10" yAxisStep="10">
             <properties><property id="20" value="0" /><property id="21" value="6" /></properties>
           </chart>
+          <label id="543" text="--" model="490">
+            <properties><property id="20" value="10" /><property id="21" value="0" /><property id="9" value="640" /></properties>
+          </label>
+          <label id="544" text="FL --" model="491">
+            <properties><property id="20" value="56" /><property id="21" value="366" /><property id="9" value="130" /></properties>
+          </label>
+          <label id="545" text="FR --" model="492">
+            <properties><property id="20" value="196" /><property id="21" value="366" /><property id="9" value="130" /></properties>
+          </label>
+          <label id="546" text="RL --" model="493">
+            <properties><property id="20" value="336" /><property id="21" value="366" /><property id="9" value="130" /></properties>
+          </label>
+          <label id="547" text="RR --" model="494">
+            <properties><property id="20" value="476" /><property id="21" value="366" /><property id="9" value="130" /></properties>
+          </label>
+        </components>
+      </hmiState>
+      <hmiState id="560" text="Speed chart">
+        <components>
+          <button id="561" action="470" text="" />
+          <chart id="562" model="498" xAxisMin="0" xAxisMax="16" yAxisMin="0" yAxisMax="100" xAxisStep="20" yAxisStep="20">
+            <properties><property id="20" value="0" /><property id="21" value="6" /></properties>
+          </chart>
+          <label id="563" text="Speed --" model="495">
+            <properties><property id="20" value="10" /><property id="21" value="0" /><property id="9" value="640" /></properties>
+          </label>
+          <!-- these two stay as they are here -->
+          <label id="564" text="80 s ago" model="496">
+            <properties><property id="20" value="56" /><property id="21" value="366" /><property id="9" value="200" /></properties>
+          </label>
+          <label id="565" text="now" model="497">
+            <properties><property id="20" value="578" /><property id="21" value="366" /><property id="9" value="100" /></properties>
+          </label>
         </components>
       </hmiState>
     </hmiStates>

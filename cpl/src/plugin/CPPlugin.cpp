@@ -121,9 +121,9 @@ enum {
        texts models 456, 457, 464..466, 468, 469, all from libcicplay. The first row the knob can be on is 503: the two
        bars above it cannot be selected */
     PAGE_PERF = 500, PAGE_PERF_FIRST = 503, ACTION_PERF_LINE = 470,
-    /* the g-force circle and the chart, opened by its rows 508 and 510 (hmiActions 471, 473); each page's first row is the
-       page's ID + 1 */
-    PAGE_VIEW_DOT = 520, PAGE_VIEW_CHART = 540,
+    /* the g-force circle, the tire pressures and the speed chart, opened by its rows 508, 510 and 511 (hmiActions 471,
+       473, 474); each page's first row is the page's ID + 1 */
+    PAGE_VIEW_DOT = 520, PAGE_VIEW_TIRES = 540, PAGE_VIEW_SPEED = 560,
     /* its g-force bars (components 501 sideways, 502 brake / accel): their values 462/463 (0..100, sent by libcicplay
        as digits, out as numbers) */
     MODEL_TRAC_FIRST = 462,
@@ -657,18 +657,18 @@ static bool onDarkAlways(void* obj, const bmw::Parcel&) { return dark_choose(obj
  * the Settings buttons do, without starting CarPlay). libcicplay reads the car's signals only while the page is open
  * (cpl_hmi.cpp: car data): the page losing focus closes it; gaining focus, or an event without the value, opens it. The
  * first selectable row's (503) focus only opens it: moving down the rows takes that focus away. The main page or the
- * CarPlay screen gaining focus closes it too (sh_car_shut). The circle and the chart are pages of their own (view: what
+ * CarPlay screen gaining focus closes it too (sh_car_shut). The circle and the charts are pages of their own (view: what
  * on_car is told, 1 the Performance page): a page's lost focus closes only while no other one has gained it. Without
  * libcicplay the page shows its "--". The language is asked for here too: the CarPlay page, which asks for it, may not
  * have been open. */
 static void sh_language_request(void* app);   /* below */
-static const unsigned kPerfPage[] = {PAGE_PERF, PAGE_VIEW_DOT, PAGE_VIEW_CHART};   /* view 1.. */
-static const unsigned kPerfRow[] = {PAGE_PERF_FIRST, PAGE_VIEW_DOT + 1, PAGE_VIEW_CHART + 1};
+static const unsigned kPerfPage[] = {PAGE_PERF, PAGE_VIEW_DOT, PAGE_VIEW_TIRES, PAGE_VIEW_SPEED};   /* view 1.. */
+static const unsigned kPerfRow[] = {PAGE_PERF_FIRST, PAGE_VIEW_DOT + 1, PAGE_VIEW_TIRES + 1, PAGE_VIEW_SPEED + 1};
 enum { PERF_VIEWS = sizeof kPerfPage / sizeof kPerfPage[0] };
 static void sh_perf_focus(void* obj, int gained, int page, int view) {
     if (sh_logs) {
         sh_clog_val(page ? "performance page focus, gained (-1 not known)" : "performance first row focus, gained (-1 not known)", gained);
-        if (view != 1) sh_clog_val("performance: that was a page of its own (2 circle, 3 chart)", view);
+        if (view != 1) sh_clog_val("performance: that was a page of its own (2 circle, 3 tires, 4 speed)", view);
     }
     if (gained == 0) { if (page && view == sh_perf_view) sh_car_shut(-1); return; }
     sh_language_request(obj);
@@ -840,8 +840,8 @@ static void key_handlers(bmw::PluginApp* app) {
     AddMapSub add_map_sub = self ? (AddMapSub)dlsym(self, "_ZN3bmw9PluginApp17addHandlerWithMapEjjRKNS_8DelegateIbRKNS_3MapIjNS_7VariantEEEvvvEE") : 0;
     if (add_map && add_map_sub) {
         KeyHandler keys = {app, &onKeys}, focus = {app, &onFocus}, vis = {app, &onVisible}, page = {app, &onPageFocus}, dark = {app, &onDarkFocus};
-        KeyHandler perf[PERF_VIEWS] = {{app, &PerfFocus<1>::page}, {app, &PerfFocus<2>::page}, {app, &PerfFocus<3>::page}};
-        KeyHandler perf_row[PERF_VIEWS] = {{app, &PerfFocus<1>::row}, {app, &PerfFocus<2>::row}, {app, &PerfFocus<3>::row}};
+        KeyHandler perf[PERF_VIEWS] = {{app, &PerfFocus<1>::page}, {app, &PerfFocus<2>::page}, {app, &PerfFocus<3>::page}, {app, &PerfFocus<4>::page}};
+        KeyHandler perf_row[PERF_VIEWS] = {{app, &PerfFocus<1>::row}, {app, &PerfFocus<2>::row}, {app, &PerfFocus<3>::row}, {app, &PerfFocus<4>::row}};
         add_map(app, CP_KEYS, keys);
         add_map_sub(app, CP_SCREEN, 1, focus);
         add_map_sub(app, CP_SCREEN, CP_EVENT_VISIBLE, vis);
@@ -860,9 +860,9 @@ static void key_handlers(bmw::PluginApp* app) {
     h.stub = &onPageParcel; app->addHandler(PAGE_MAIN, 1, h); app->addHandler(PAGE_MAIN_FIRST, 1, h);
     h.stub = &onDarkParcel; app->addHandler(PAGE_DARK, 1, h); app->addHandler(PAGE_DARK_FIRST, 1, h);
     static bool (*const kPerfPageStub[PERF_VIEWS])(void*, const bmw::Parcel&) = {
-        &PerfFocus<1>::page_parcel, &PerfFocus<2>::page_parcel, &PerfFocus<3>::page_parcel};
+        &PerfFocus<1>::page_parcel, &PerfFocus<2>::page_parcel, &PerfFocus<3>::page_parcel, &PerfFocus<4>::page_parcel};
     static bool (*const kPerfRowStub[PERF_VIEWS])(void*, const bmw::Parcel&) = {
-        &PerfFocus<1>::row_parcel, &PerfFocus<2>::row_parcel, &PerfFocus<3>::row_parcel};
+        &PerfFocus<1>::row_parcel, &PerfFocus<2>::row_parcel, &PerfFocus<3>::row_parcel, &PerfFocus<4>::row_parcel};
     for (int i = 0; i < PERF_VIEWS; ++i) {
         h.stub = kPerfPageStub[i]; app->addHandler(kPerfPage[i], 1, h);
         h.stub = kPerfRowStub[i]; app->addHandler(kPerfRow[i], 1, h);

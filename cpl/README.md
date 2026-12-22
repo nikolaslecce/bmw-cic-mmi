@@ -184,8 +184,15 @@ session needed):
 The row **G-force circle** opens the same as a dot in a circle: the outer ring is 0.5 g, the inner one 0.25 g, and the dot
 is above the middle speeding up, below it braking and right of it in a left turn (`gforce_circle.h`, `png_out.h`).
 
-The last row, **Test: chart**, is a trial: a bar a second, the hardest g-force in that second in hundredths of g, for the
-last 80 seconds, in the CIC's own bar chart (`gforce_chart.h`).
+The row **Tire pressures** opens a chart (the CIC's own) with three bars a tire: about a week ago (the newest drive 5 to 21
+days old), the last drive, and now. A tire losing air steps down while the others stand. The car sends the values
+only after a few minutes of driving; until then the numbers are the last drive's, and the line on top says so. The scale
+(0.025 bar a unit, shown in psi) and the order of the wheels are taken, not proven: compare them with a gauge once. The
+values are read while one of these pages is open and while CarPlay's display runs, and kept for up to 16 drives in
+`state/tires.txt` (`tires.h`, `tires:` lines in `plugin.log`).
+
+The row **Speed chart** opens the last 80 seconds in mph, a bar every 5 seconds; the newest one follows the speed
+(`speed_chart.h`).
 
 Peaks, best times and top speed are kept until the CIC restarts. The g-force and peaks are read only while the page is
 open. The timers, the top speed and the braking distance use the wheels' speed while the page is open; the top speed and
