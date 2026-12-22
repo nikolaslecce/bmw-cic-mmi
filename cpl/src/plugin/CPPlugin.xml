@@ -20,8 +20,6 @@
       <raAction id="397" />
       <raAction id="398" />
       <hmiAction id="399" target="32" />
-      <raAction id="400" />
-      <hmiAction id="401" target="39" />
       <raAction id="404" />
       <raAction id="304" />
       <hmiAction id="403" target="410" />
@@ -52,13 +50,6 @@
       <raDataModel id="452" />
       <raDataModel id="453" />
       <raDataModel id="454" />
-      <raDataModel id="455" />
-      <raDataModel id="456" />
-      <raDataModel id="457" />
-      <raDataModel id="458" />
-      <raDataModel id="459" />
-      <raDataModel id="460" />
-      <raDataModel id="461" />
       <raDataModel id="900"/><raDataModel id="901"/><raDataModel id="902"/><raDataModel id="903"/><raDataModel id="904"/><raDataModel id="905"/><raDataModel id="906"/><raDataModel id="907"/>
       <raDataModel id="908"/><raDataModel id="909"/><raDataModel id="910"/><raDataModel id="911"/><raDataModel id="912"/><raDataModel id="913"/><raDataModel id="914"/><raDataModel id="915"/>
       <raDataModel id="916"/><raDataModel id="917"/><raDataModel id="918"/><raDataModel id="919"/><raDataModel id="920"/><raDataModel id="921"/><raDataModel id="922"/><raDataModel id="923"/>
@@ -69,14 +60,6 @@
       <raDataModel id="956"/><raDataModel id="957"/><raDataModel id="958"/><raDataModel id="959"/><raDataModel id="960"/>
       <raBoolModel id="970"/><raBoolModel id="971"/><raBoolModel id="972"/><raBoolModel id="973"/><raBoolModel id="974"/><raBoolModel id="975"/>
       <raGaugeModel id="480" modelType="Progress" min="0" max="100" value="0" increment="1" />
-      <raGaugeModel id="462" min="0" max="100" value="50" increment="1" />
-      <raGaugeModel id="463" min="0" max="100" value="50" increment="1" />
-      <raDataModel id="464" />
-      <raDataModel id="465" />
-      <raDataModel id="466" />
-      <raDataModel id="467" />
-      <raDataModel id="468" />
-      <raDataModel id="469" />
       <raDataRequestModel id="430" modelType="vehicle.location" />
       <raDataRequestModel id="431" modelType="mmi.language" />
     </models>
@@ -93,7 +76,6 @@
           <label id="23" text="" model="382" />
           <label id="27" text="" model="386" />
           <button id="25" action="392" text="Settings" model="446" />
-          <button id="38" action="400" text="Car data" model="455" />
         </components>
       </hmiState>
       <terminalUI id="410" action="411" text="Apple CarPlay">
@@ -118,28 +100,6 @@
           <button id="35" action="397" text="At night" model="452" />
           <button id="36" action="398" text="Always" model="453" />
           <label id="37" text="" model="454" />
-        </components>
-      </hmiState>
-      <hmiState id="39" text="Car data">
-        <components>
-          <button id="57" action="404" text="--" model="464" />
-          <gauge id="46" text="" model="462" action="404">
-            <properties><property id="2" value="false" /></properties>
-          </gauge>
-          <button id="58" action="404" text="--" model="465" />
-          <gauge id="47" text="" model="463" action="404">
-            <properties><property id="2" value="false" /></properties>
-          </gauge>
-          <button id="48" action="404" text="--" model="466" />
-          <button id="50" action="404" text="--" model="468" />
-          <button id="40" action="404" text="--" model="456" />
-          <button id="41" action="404" text="--" model="457" />
-          <button id="42" action="404" text="--" model="458" />
-          <button id="43" action="404" text="--" model="459" />
-          <button id="44" action="404" text="--" model="460" />
-          <button id="45" action="404" text="--" model="461" />
-          <button id="49" action="404" text="--" model="467" />
-          <button id="51" action="404" text="--" model="469" />
         </components>
       </hmiState>
       <!-- the settings menus (settings_menu.h): their texts all come from libcicplay -->
@@ -229,10 +189,48 @@
       <actionEvent id="406" action="303" />
       <actionEvent id="407" action="393" />
       <actionEvent id="408" action="399" />
-      <actionEvent id="409" action="401" />
       <actionEvent id="870" action="850"/><actionEvent id="871" action="851"/><actionEvent id="872" action="852"/><actionEvent id="873" action="853"/>
       <actionEvent id="874" action="854"/><actionEvent id="875" action="855"/><actionEvent id="876" action="856"/><actionEvent id="877" action="857"/>
       <actionEvent id="878" action="858"/><actionEvent id="879" action="859"/><actionEvent id="880" action="860"/>
     </events>
+  </pluginApp>
+  <!-- BMW's Vehicle Info menu: the driving numbers. BMW's menu opens the page itself, so its focus is what loads
+       libcicplay and starts the reading (CPPlugin.cpp: sh_perf_focus). -->
+  <pluginApp applicationType="VehicleInformation" applicationWeight="0" text="Performance">
+    <actions>
+      <raAction id="470" />
+    </actions>
+    <models>
+      <raDataModel id="456" />
+      <raDataModel id="457" />
+      <raGaugeModel id="462" min="0" max="100" value="50" increment="1" />
+      <raGaugeModel id="463" min="0" max="100" value="50" increment="1" />
+      <raDataModel id="464" />
+      <raDataModel id="465" />
+      <raDataModel id="466" />
+      <raDataModel id="467" />
+      <raDataModel id="468" />
+      <raDataModel id="469" />
+    </models>
+    <hmiStates>
+      <hmiState id="500" text="Performance">
+        <components>
+          <button id="501" action="470" text="--" model="464" />
+          <gauge id="502" text="" model="462" action="470">
+            <properties><property id="2" value="false" /></properties>
+          </gauge>
+          <button id="503" action="470" text="--" model="465" />
+          <gauge id="504" text="" model="463" action="470">
+            <properties><property id="2" value="false" /></properties>
+          </gauge>
+          <button id="505" action="470" text="--" model="457" />
+          <button id="506" action="470" text="--" model="456" />
+          <button id="507" action="470" text="--" model="466" />
+          <button id="508" action="470" text="--" model="468" />
+          <button id="509" action="470" text="--" model="469" />
+          <button id="510" action="470" text="--" model="467" />
+        </components>
+      </hmiState>
+    </hmiStates>
   </pluginApp>
 </pluginApps>

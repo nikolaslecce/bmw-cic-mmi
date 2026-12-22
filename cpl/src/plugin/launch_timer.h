@@ -1,4 +1,4 @@
-/* The Car data page's 0-60 mph launch timer: pure logic, fed GPS speed samples (cm/s), no libc (C99 and C++).
+/* The Performance page's 0-60 mph launch timer: pure logic, fed GPS speed samples (cm/s), no libc (C99 and C++).
  * Armed ("ready") after a full second stopped (under LT_MOVE_CMS with a valid fix); a run starts at the last stopped
  * sample once the speed rises past LT_MOVE_CMS and ends where the speed crosses LT_TARGET_CMS (60 mph), interpolated
  * between the two samples around it. A lost fix, falling back under LT_MOVE_CMS or LT_MAX_MS without reaching 60
@@ -88,9 +88,8 @@ static inline unsigned lt_text(const struct LaunchTimer* t, char* b, unsigned ca
     else if (t->last >= 0) n = lt_put_secs(b, n, cap, t->last);
     else n = lt_put(b, n, cap, "--");
     if (t->state != LT_RUN && t->best >= 0) {
-        n = lt_put(b, n, cap, "  (best ");
+        n = lt_put(b, n, cap, CAR_SEP "best ");
         n = lt_put_secs(b, n, cap, t->best);
-        n = lt_put(b, n, cap, ")");
     }
     b[n] = 0;
     return n;

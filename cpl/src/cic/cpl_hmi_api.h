@@ -46,7 +46,7 @@ typedef struct cpl_hmi_ops {
     void (*on_logs)(void *app, int on);
     void (*on_page_open)(void *app);
     void (*on_dark)(void *app, int mode); /* "Dark mode" page opened or a choice made (dark_mode.h) */
-    void (*on_car)(void *app, int open);  /* "Car data" page opened (1) or closed (0): the car is read while open */
+    void (*on_car)(void *app, int open);  /* Performance page opened (1) or closed (0): the car is read while open */
     void (*on_keys)(const unsigned *values, unsigned valid);
     void (*on_focus)(int gained, int has_val);
     void (*on_visible)(int vis);

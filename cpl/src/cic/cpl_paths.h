@@ -279,7 +279,7 @@
  * "Radio with CarPlay" button writes or removes it (and it takes effect at once). */
 #define CPL_KEEPPIC_ON CPL_DIR "/keeppic.on"
 
-/* Test switch: with carsurvey.on, the Car data page also reads HmiMain's other car signals while it is open and logs
+/* Test switch: with carsurvey.on, the Performance page also reads HmiMain's other car signals while it is open and logs
  * which ones the car sends, with their raw bytes (plugin.log "car survey:"). Read at each page open. */
 #define CPL_CARSURVEY_ON CPL_DIR "/carsurvey.on"
 

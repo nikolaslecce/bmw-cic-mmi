@@ -15,7 +15,7 @@
  *       Workarounds (80)    nosvs.on, carsurvey.on (checkboxes)
  *
  * Every value is one of the files the stick's CPLSET/ also sets, read where it always was: buttons.txt, maxfps.txt and
- * drive.txt at each Connect, nosvs.on at the CIC's start, carsurvey.on when the Car data page opens. nav_outside also at
+ * drive.txt at each Connect, nosvs.on at the CIC's start, carsurvey.on when the Performance page opens. nav_outside also at
  * once, as the Settings page's "NAV opens CarPlay" does (cpl_hmi.cpp).
  *
  * Plain C for gcc 3.3.5 C++ (SH4) and host C tests: no HmiMain calls, no file I/O (cpl_hmi.cpp reads and writes the

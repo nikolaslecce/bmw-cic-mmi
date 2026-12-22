@@ -74,16 +74,8 @@
 #define CPL_MSG_DARK_UNKNOWN "not known"
 #define CPL_MSG_DARK_NEXT "From the next Connect"
 
-/* ---- "Car data" page: its button, and the words of its lines (car_data.h makes the lines: "Engine 92 °C · Oil 104 °C") ---- */
-#define CPL_MSG_BTN_CAR "Car data"
-#define CPL_MSG_CAR_ENGINE "Engine"
-#define CPL_MSG_CAR_OIL "Oil"
-#define CPL_MSG_CAR_OUTSIDE "Outside"
-#define CPL_MSG_CAR_FUEL "Fuel"
-#define CPL_MSG_CAR_RANGE "Range"
-#define CPL_MSG_CAR_AVERAGE "Average"
+/* ---- the Performance page: its one translated word (performance.h: "34 mph · Gear 3") ---- */
 #define CPL_MSG_CAR_GEAR "Gear"
-#define CPL_MSG_CAR_MILEAGE "Mileage"
 
 /* ---- The settings menus under Settings (src/plugin/settings_menu.h): their buttons, values and the line under them ---- */
 #define CPL_MSG_MENU_BUTTONS "Buttons"

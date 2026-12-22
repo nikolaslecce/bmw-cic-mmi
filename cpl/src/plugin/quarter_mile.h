@@ -1,4 +1,4 @@
-/* The Car data page's quarter-mile timer: pure logic, fed GPS speed samples (cm/s), no libc (C99 and C++).
+/* The Performance page's quarter-mile timer: pure logic, fed GPS speed samples (cm/s), no libc (C99 and C++).
  * Armed ("ready") after a full second stopped (under QM_MOVE_CMS with a valid fix), like the 0-60 timer; a run starts
  * at the last stopped sample once the speed rises past QM_MOVE_CMS. Distance is the speed integrated over time
  * (trapezoids, a gap capped at QM_GAP_MS); the run ends where it reaches QM_DIST_CM (402.34 m), interpolated within
@@ -99,9 +99,8 @@ static inline unsigned qm_text(const struct QuarterMile* q, char* b, unsigned ca
         n = lt_put(b, n, cap, " mph");
     } else n = lt_put(b, n, cap, "--");
     if (q->state != QM_RUN && q->best >= 0) {
-        n = lt_put(b, n, cap, "  (best ");
+        n = lt_put(b, n, cap, CAR_SEP "best ");
         n = lt_put_secs(b, n, cap, q->best);
-        n = lt_put(b, n, cap, ")");
     }
     b[n] = 0;
     return n;

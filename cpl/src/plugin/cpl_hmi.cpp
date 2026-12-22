@@ -144,8 +144,7 @@ enum {
     MODEL_TICK_KEEPPIC = 970, MODEL_TICK_NAV = 971, MODEL_TICK_POPUPS = 972, /* ... and their ticks (cpl_hmi_api.h) */
     MODEL_SETTINGS = 446,   /* the main page's Settings button's label */
     MODEL_DARK_LINE = 454,  /* the Dark mode page's line under its choices */
-    MODEL_CAR = 455,        /* the main page's Car data button's label */
-    MODEL_CAR_FIRST = 456,  /* the Car data page's lines, 456..461 */
+    MODEL_SPEED = 456,      /* the Performance page's speed and gear */
     MODEL_CONN_BAR = 480,   /* the main page's connect bar (a gauge, 0..100; conn_bar.h) */
     EVENT_OPEN_CP = 402, EVENT_MAIN = 406
 };
@@ -634,7 +633,7 @@ static void visible_event(int vis) {
 #include "car_data.h"
 #include "conn_bar.h"
 #include "gforce.h"
-#include "drive_stats.h"
+#include "performance.h"
 #include "tui_key_scan.h"
 #include "hk_scan.h"
 #include "cpl_buttons.h"
@@ -674,7 +673,7 @@ static void auto_tick(void*);
 static void dark_tick(long);
 static void stats_tick(long);
 static void cardata_tick(long);
-static volatile int g_car_open = 0;                        /* the Car data page is open: the worker keeps ticking */
+static volatile int g_car_open = 0;                        /* the Performance page is open: the worker keeps ticking */
 static int auto_is_shutdown();
 static void auto_fail_control(const char*);
 static const char* volatile g_iba_msg = "";
@@ -2469,8 +2468,8 @@ static void auto_tick(void* app) {
         prompt_tick(app, now);
         bg_tick(app, b, now);
         dark_tick(now);
+        cardata_tick(now);   /* first: it reads the wheels' speed and the unit stats_tick uses */
         stats_tick(now);
-        cardata_tick(now);
     }
     {   /* player ended: tell the poll thread */
         static int s_prev = AUTO_IDLE;
@@ -2551,7 +2550,7 @@ static void* auto_worker(void*) {
         }
         if (finish) {
             pthread_mutex_lock(g_auto_mtx);
-            /* the Car data page opened since need was read (its auto_request(0) saw this worker still running) */
+            /* the Performance page opened since need was read (its auto_request(0) saw this worker still running) */
             if (!g_auto_shutdown && (g_auto_command || g_hmi_jobs || (idle && g_car_open))) { g_auto_abort = 0; g_auto_need_tick = 1; waiting = 0; queue_failed = 0; }
             else { g_auto_worker = 0; g_hmi_jobs = 0; pthread_mutex_unlock(g_auto_mtx); return 0; }
             pthread_mutex_unlock(g_auto_mtx);
@@ -3844,23 +3843,19 @@ static void hmi_on_dark(void*, int mode) {
     dark_line();
 }
 
-/* ---- the "Car data" page (CPPlugin.xml state 39) ---- */
-/* car_data.h decodes and makes the lines; car_sigs_1121a.h says where each reading is in HmiMain 1121A, as BMW's own Car
- * Data Service code reads it. While the page is open, once a second on the HMI thread (auto_tick): each proxy's instance,
+/* ---- the Performance page (CPPlugin.xml state 500, in BMW's Vehicle Info menu) ---- */
+/* car_data.h decodes, performance.h and the timers' headers make the lines; car_sigs_1121a.h says where each reading is
+ * in HmiMain 1121A, as BMW's own Car Data Service code reads it. While the page is open, once a second on the HMI thread (auto_tick): each proxy's instance,
  * connected as dark mode checks the vehicle one; each signal asked to report its changes (once per object) and asked for
  * its value every 3 s until one is there, then every 30 s; then each reading from its first source with a value. Only
  * HmiMain's own Get and notify requests, through its own code (kDarkCode1121A, fingerprinted). Where HmiMain did not add
  * a signal's function to its proxy (it does on some codings), it is added by HmiMain's own call, as dark mode does for C31.
  * Nothing is hooked and nothing is written to the car; a CarPlay session is not needed. 1121A only. */
 #include "car_sigs_1121a.h"
-enum { CAR_READ_MS = 1000, CAR_ASK_MS = 3000, CAR_ASK_RARE_MS = 30000, CAR_QUIET_MS = 10000, CAR_LINE_CAP = 96 };
+enum { CAR_READ_MS = 1000, CAR_ASK_MS = 3000, CAR_ASK_RARE_MS = 30000, CAR_QUIET_MS = 10000 };
 static const char kCarProfile[] = "B1107-501-1121A (E60 LCI)";
 static const char* const kCarName[CAR_ALL] = {
-    "engine temperature (0.1 C)", "oil temperature (0.1 C)", "outside temperature (0.1 C)", "fuel (0.1 L)", "range (km)",
-    "average consumption (0.1 of its unit)", "average speed (0.1 of its unit)", "engine speed (rpm)", "speed (0.1 km/h)",
-    "gear (1.. D1.., 100 P, 101 R, 102 N)", "mileage (km)", "temperature unit (0 C, 1 F)", "distance unit (0 km, 1 mi)",
-    "fuel unit (0 L, 1 US gal, 2 UK gal)", "average consumption unit (0 L/100 km, 1 mpg US, 2 mpg UK, 3 km/L)",
-    "average speed unit (0 km/h, 1 mph)"};
+    "speed (0.1 km/h)", "gear (1.. D1.., 100 P, 101 R, 102 N)", "distance unit (0 km, 1 mi)"};
 static const char* const kCarProxyName[CAR_PX_N] = {"vehicle", "climate", "cluster", "units"};
 /* why: what the last tick found (CAR_WHY_*), logged for a signal still without a value 10 s after the page opened */
 enum { CAR_WHY_VALUE, CAR_WHY_PROXY, CAR_WHY_VTABLE, CAR_WHY_NOT_ATTACHED, CAR_WHY_ELSEWHERE, CAR_WHY_NO_ANSWER };
@@ -3874,7 +3869,7 @@ static unsigned char g_car_logged[CAR_ALL];               /* the first value log
 static unsigned char g_car_quiet[CAR_ALL];                /* "no value" logged (once per page open) */
 static int g_car_sig_told = 0;                            /* why each signal has none: logged (once per page open) */
 static long g_car_read = 0, g_car_opened = 0;
-static char g_car_line[CAR_LINES][CAR_LINE_CAP];          /* what the page shows */
+static char g_speed_text[48];                             /* the speed and gear line the page shows */
 static const DarkCode* const g_car_dc = kDarkCode1121A;
 
 static unsigned long car_raw(const char* sig, const CarField& f) {
@@ -3887,20 +3882,14 @@ static void car_log(const char* a, const char* b, const char* c) {
     if (!g_logs) return;
     char t[160]; unsigned n = put_str(t, 0, a); n = put_str(t, n, b); n = put_str(t, n, c); t[n] = 0; clog(t);
 }
-/* The lines in the page's language; only the ones that changed are sent. */
-static void cardata_lines() {
-    static const char* const en[8] = {CPL_MSG_CAR_ENGINE, CPL_MSG_CAR_OIL, CPL_MSG_CAR_OUTSIDE, CPL_MSG_CAR_FUEL,
-                                      CPL_MSG_CAR_RANGE, CPL_MSG_CAR_AVERAGE, CPL_MSG_CAR_GEAR, CPL_MSG_CAR_MILEAGE};
-    char w[8][32];
-    for (int i = 0; i < 8; ++i) w[i][tr_append(w[i], 0, sizeof w[i], en[i])] = 0;
-    CarWords cw = {w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], g_lang == CPL_LANG_EN ? '.' : ','};
-    for (int i = 0; i < CAR_LINES; ++i) {
-        char t[CAR_LINE_CAP];
-        car_line(t, sizeof t, i, &g_car_v, &cw);
-        if (str_eq(t, g_car_line[i])) continue;
-        copy_str(g_car_line[i], t, sizeof g_car_line[i]);
-        ui(g_app, MODEL_CAR_FIRST + i, t);
-    }
+/* The speed and gear line, "Gear" in the page's language; sent when it changed. */
+static void speed_line() {
+    char w[32], t[48];
+    w[tr_append(w, 0, sizeof w, CPL_MSG_CAR_GEAR)] = 0;
+    perf_speed_text(&g_car_v, w, t, sizeof t);
+    if (str_eq(t, g_speed_text)) return;
+    copy_str(g_speed_text, t, sizeof g_speed_text);
+    ui(g_app, MODEL_SPEED, t);
 }
 static void car_ask(char* sig) {
     unsigned long m[16] = {0};                             /* a Get, as dark mode asks for C31 */
@@ -4036,15 +4025,16 @@ static void cardata_install(void* self) {
         n = put_int(b, n, found); n = put_str(b, n, " of "); n = put_int(b, n, CAR_SIG_N); n = put_str(b, n, ")"); b[n] = 0; clog(b);
     }
 }
-/* ---- g-force bars: the Car data page's two bars (CPPlugin.xml gauges 46 sideways, 47 brake / accel) ----
+/* ---- g-force: the Performance page's two bars (CPPlugin.xml gauges 502 sideways, 504 brake / accel) and peak line ----
  * Every worker tick (~250 ms) while the page is open: Vehicle.CAccelerationVehicle's two 12-bit values (gforce.h:
  * longitudinal at +126, lateral at +128) give the bars (50 at 0 g, the ends at 0.5 g); their texts (the rows above the
- * bars: "Sideways 0.12 g, pushed right", "Braking 0.25 g") at most twice a second. The bars' values go out as digits
+ * bars: "Sideways 0.12 g, right", "Braking 0.25 g") and the peaks since the plugin started (performance.h, while the
+ * page is open) at most twice a second. The bars' values go out as digits
  * (CPPlugin's sh_ui sends them as numbers). Vehicle.CWheelSpeed's four u16 at +126.. (1/16 km/h each) give the speed
  * the timers use (g_ws, speed_now). The signals are attached, told and asked as the survey does. Once a second while
  * a wheel turns (every 10 s otherwise): the speeds, the bars, CSteeringWheelAngle's and CAccelerationVehicle's bytes and
  * the GPS speed (CPos_Position, CGPS_RawData), to check the units. Only HmiMain's own requests. */
-enum { MODEL_TRAC_BAR = 462, MODEL_TRAC_TEXT = 464, TRAC_TEXT_MS = 500, TRAC_LOG_MS = 1000,
+enum { MODEL_PEAK = 457, MODEL_TRAC_BAR = 462, MODEL_TRAC_TEXT = 464, TRAC_TEXT_MS = 500, TRAC_LOG_MS = 1000,
        TRAC_LOG_IDLE_MS = 10000, TRAC_ASK_MS = 3000, TRAC_ASK_RARE_MS = 30000, TRAC_SIG_N = 3 };
 struct TracSig { unsigned short at, fn; unsigned char bytes; const char* vt; };
 static const TracSig kTracSig[TRAC_SIG_N] = {
@@ -4060,7 +4050,8 @@ static long g_ws_at = 0;
 static unsigned long g_ws_cms = 0;
 static int g_trac_found = 0, g_trac_bar[2] = {-1, -1};
 static long g_trac_text_at = 0, g_trac_log_at = 0;
-static char g_trac_text[2][48];
+static char g_trac_text[2][48], g_peak_text[48];
+static PerfPeak g_peak = {0, 0, 0, 0, 0};
 static void trac_install(void* self) {
     g_trac_found = 0;
     g_ws_ok = 0;
@@ -4074,7 +4065,8 @@ static void trac_install(void* self) {
 }
 static void trac_reset() {
     for (int i = 0; i < TRAC_SIG_N; ++i) { g_trac[i].ask = 0; g_trac[i].there = 0; }
-    g_trac_bar[0] = g_trac_bar[1] = -1; g_trac_text[0][0] = g_trac_text[1][0] = 0;
+    g_trac_bar[0] = g_trac_bar[1] = -1; g_trac_text[0][0] = g_trac_text[1][0] = g_peak_text[0] = 0;
+    g_peak.side_prev = g_peak.brake_prev = 0;
     g_trac_text_at = 0; g_trac_log_at = 0;
 }
 /* The signal, once it has a value (0 otherwise); attached, told and asked as needed. */
@@ -4106,10 +4098,11 @@ static void trac_send_bar(int k, int v) {
     char b[8]; unsigned n = put_int(b, 0, v); b[n] = 0;
     g_host.ui(g_app, MODEL_TRAC_BAR + k, b);
 }
-static void trac_send_text(int k, const char* t) {
-    if (str_eq(t, g_trac_text[k]) || !g_host.ui) return;
-    copy_str(g_trac_text[k], t, sizeof g_trac_text[k]);
-    g_host.ui(g_app, MODEL_TRAC_TEXT + k, t);
+/* t to a line of the page, when it is not what was sent last (shown: 48 bytes). */
+static void line_send(int model, char* shown, const char* t) {
+    if (str_eq(t, shown) || !g_host.ui) return;
+    copy_str(shown, t, 48);
+    g_host.ui(g_app, model, t);
 }
 static unsigned trac_bytes(char* b, unsigned n, const char* sig, unsigned from, unsigned to) {
     static const char hx[] = "0123456789abcdef";
@@ -4131,6 +4124,7 @@ static void trac_tick(long now) {
         const unsigned char* a = (const unsigned char*)ac;
         lon = gf_s12(a[126], a[127]); lat = gf_s12(a[128], a[129]);
     }
+    perf_peak_feed(&g_peak, lat, lon, ac != 0);
     trac_send_bar(0, ac ? gf_bar(lat) : 50);
     trac_send_bar(1, ac ? gf_bar(lon) : 50);
     int pos_ok = 0, raw_ok = 0; short pos_spd = 0, raw_spd = 0; long pos_age = -1, raw_age = -1;
@@ -4141,8 +4135,9 @@ static void trac_tick(long now) {
     if (!g_trac_text_at || now - g_trac_text_at >= TRAC_TEXT_MS) {
         g_trac_text_at = now ? now : 1;
         char t[48];
-        gf_text(t, sizeof t, GF_SIDE, lat, ac != 0); trac_send_text(0, t);
-        gf_text(t, sizeof t, GF_LONG, lon, ac != 0); trac_send_text(1, t);
+        gf_text(t, sizeof t, GF_SIDE, lat, ac != 0); line_send(MODEL_TRAC_TEXT, g_trac_text[0], t);
+        gf_text(t, sizeof t, GF_LONG, lon, ac != 0); line_send(MODEL_TRAC_TEXT + 1, g_trac_text[1], t);
+        perf_peak_text(&g_peak, t, sizeof t); line_send(MODEL_PEAK, g_peak_text, t);
     }
     char* st = trac_sig(1, p, now);
     int moving = v[0] || v[1] || v[2] || v[3];
@@ -4162,14 +4157,13 @@ static void trac_tick(long now) {
     n = put_int(b, n, lat); n = put_str(b, n, " lon "); n = put_int(b, n, lon);
     b[n] = 0; clog(b);
 }
-/* Drive stats (drive_stats.h): the top GPS speed (CPos_Position) and the time moving since the plugin started, fed
- * with each new position the worker sees (any page); the page's last line, in the car's distance unit (mph when not
- * known), at most once a second while the page is open, only when it changed. */
-enum { MODEL_STATS = 467, STATS_TEXT_MS = 1000 };
-static DriveStats g_stats = {0, 0, 0, 0, 0};
-static long g_stats_at = 0;                               /* the position's capture time last fed */
+/* The top speed since the plugin started (performance.h), fed with each new speed the worker sees (any page); its line, in
+ * the car's distance unit, at most once a second while the page is open, only when it changed. */
+enum { MODEL_TOP = 467, STATS_TEXT_MS = 1000 };
+static PerfTop g_top = {0, 0};
+static long g_stats_at = 0;                               /* the speed's capture time last fed */
 static long g_stats_text_at = 0;
-static char g_stats_text[48];
+static char g_top_text[48];
 static volatile int g_stats_resend = 0;                   /* the page opened: send the line again */
 /* The page's 60-0 mph braking line (model 469, brake_test.h): fed with the same new fixes (any page), sent on change
  * while the page is open; a finished run logged. */
@@ -4177,7 +4171,7 @@ static volatile int g_stats_resend = 0;                   /* the page opened: se
 enum { MODEL_BRAKE = 469 };
 static BrakeTest g_brake = {0, 0, 0, 0, 0, 0, -1, -1, -1};
 static char g_brake_text[48];
-/* The speed the timers and stats use: the wheels' (gforce.h, read by trac_tick while the Car data page is open, fresh
+/* The speed the timers and the top speed use: the wheels' (gforce.h, read by trac_tick while the page is open, fresh
  * within WS_FRESH_MS), else the GPS position's (CarPlay's hook: only while a session has run). */
 static void speed_now(long now, int* valid, int* spd, long* at) {
     if (g_ws_ok && g_ws_at && now - g_ws_at <= WS_FRESH_MS) { *valid = 1; *spd = (int)g_ws_cms; *at = g_ws_at; return; }
@@ -4188,26 +4182,21 @@ static void speed_now(long now, int* valid, int* spd, long* at) {
 static void stats_tick(long now) {
     int valid = 0, spd = 0; long at = 0;
     speed_now(now, &valid, &spd, &at);
-    if (!valid) { ds_feed(&g_stats, now, 0, 0); bt_feed(&g_brake, now, 0, 0); }
-    else if (at != g_stats_at) { g_stats_at = at; ds_feed(&g_stats, now, spd, 1); bt_feed(&g_brake, at, spd, 1); }
-    if (g_stats_resend) { g_stats_resend = 0; g_stats_text[0] = 0; g_stats_text_at = 0; g_brake_text[0] = 0; }
+    if (!valid) { perf_top_feed(&g_top, 0, 0); bt_feed(&g_brake, now, 0, 0); }
+    else if (at != g_stats_at) { g_stats_at = at; perf_top_feed(&g_top, spd, 1); bt_feed(&g_brake, at, spd, 1); }
+    if (g_stats_resend) { g_stats_resend = 0; g_top_text[0] = 0; g_stats_text_at = 0; g_brake_text[0] = 0; }
     long bcm = bt_done(&g_brake);
     if (bcm >= 0 && g_logs) {
         char lb[48]; unsigned ln = put_str(lb, 0, "brake: 60-0 "); ln = bt_put_uint(lb, ln, sizeof lb, bt_m(bcm));
         ln = bt_put(lb, ln, sizeof lb, " m"); lb[ln] = 0; clog(lb);
     }
-    if (g_car_open && g_host.ui) {
-        char bt[48]; bt_text(&g_brake, bt, sizeof bt);
-        if (!str_eq(bt, g_brake_text)) { copy_str(g_brake_text, bt, sizeof g_brake_text); g_host.ui(g_app, MODEL_BRAKE, bt); }
-    }
-    if (!g_car_open || !g_host.ui || (g_stats_text_at && now - g_stats_text_at < STATS_TEXT_MS)) return;
-    g_stats_text_at = now ? now : 1;
-    int metric = g_car_v.have[CAR_U_DIST] && g_car_v.v[CAR_U_DIST] == 0;
+    if (!g_car_open || !g_host.ui) return;
+    int metric = !car_miles(&g_car_v);
     char t[48];
-    ds_text(&g_stats, metric, t, sizeof t);
-    if (str_eq(t, g_stats_text)) return;
-    copy_str(g_stats_text, t, sizeof g_stats_text);
-    g_host.ui(g_app, MODEL_STATS, t);
+    bt_text(&g_brake, metric, t, sizeof t); line_send(MODEL_BRAKE, g_brake_text, t);
+    if (g_stats_text_at && now - g_stats_text_at < STATS_TEXT_MS) return;
+    g_stats_text_at = now ? now : 1;
+    perf_top_text(&g_top, metric, t, sizeof t); line_send(MODEL_TOP, g_top_text, t);
 }
 /* The page's 0-60 mph line (model 466, launch_timer.h): fed each new GPS fix while the page is open (a fix older
  * than LAUNCH_STALE_MS counts as lost), sent on change; a finished run logged. */
@@ -4238,10 +4227,7 @@ static void launch_tick(long now) {
     if (ms >= 0 && g_logs) {
         char b[48]; unsigned n = put_str(b, 0, "launch: 0-60 "); n = lt_put_secs(b, n, sizeof b, ms); b[n] = 0; clog(b);
     }
-    char t[48]; lt_text(&g_launch, t, sizeof t);
-    if (str_eq(t, g_launch_text) || !g_host.ui) return;
-    copy_str(g_launch_text, t, sizeof g_launch_text);
-    g_host.ui(g_app, MODEL_LAUNCH, t);
+    char t[48]; lt_text(&g_launch, t, sizeof t); line_send(MODEL_LAUNCH, g_launch_text, t);
 }
 static void qm_tick(long now) {
     if (!g_launch_init) launch_reset();
@@ -4255,10 +4241,7 @@ static void qm_tick(long now) {
         n = lt_put(b, n, sizeof b, " @ "); n = qm_put_uint(b, n, sizeof b, (unsigned long)g_qm.last_mph);
         n = lt_put(b, n, sizeof b, " mph"); b[n] = 0; clog(b);
     }
-    char t[48]; qm_text(&g_qm, t, sizeof t);
-    if (str_eq(t, g_qm_text) || !g_host.ui) return;
-    copy_str(g_qm_text, t, sizeof g_qm_text);
-    g_host.ui(g_app, MODEL_QM, t);
+    char t[48]; qm_text(&g_qm, t, sizeof t); line_send(MODEL_QM, g_qm_text, t);
 }
 static void cardata_tick(long now) {
     if (g_car_open && g_car_ok) trac_tick(now);
@@ -4339,7 +4322,7 @@ static void cardata_tick(long now) {
         }
     }
     g_car_v = v;
-    cardata_lines();
+    speed_line();
     if (g_svy_on) survey_tick(now, px);
 }
 static void car_set_open(int open) {
@@ -4350,10 +4333,10 @@ static void car_set_open(int open) {
 /* The library is going (hmi_destroy). Nothing to give back: nothing is hooked. Not at a session's end: the page works
  * without one. */
 static void cardata_restore() { car_set_open(0); }
-/* The Car data page opened (1) or closed (0): CPPlugin's Car data button and the focus events (HMI thread). Opening:
- * the checks (once), "--" in every line at once, and the worker queuing auto_tick while the page stays open.
- * No CarPlay session is needed: the load that comes before (the button loads this library as the Settings buttons
- * do) sets up both the worker and the executor, as cicplay_hmi_bind runs auto_runtime_init (g_auto_ready) and, on
+/* The Performance page opened (1) or closed (0): the page's focus events, from CPPlugin (HMI thread). Opening:
+ * the checks (once), every line sent again, and the worker queuing auto_tick while the page stays open.
+ * No CarPlay session is needed: the load that comes before (the page's focus loads this library as the Settings
+ * buttons do) sets up both the worker and the executor, as cicplay_hmi_bind runs auto_runtime_init (g_auto_ready) and, on
  * the HMI thread or with the ProcUnit CPPlugin captured at cpl_create, iba_capture_pu (g_iba_marshal_ok). */
 static void hmi_on_car(void*, int open) {
     if (!open) {
@@ -4364,8 +4347,9 @@ static void hmi_on_car(void*, int open) {
     }
     if (g_car_open) return;
     if (!g_car_installed) cardata_install(dlopen(0, 2));
-    for (int r = 0; r < CAR_ALL; ++r) { g_car_v.have[r] = 0; g_car_quiet[r] = 0; }
-    for (int i = 0; i < CAR_LINES; ++i) g_car_line[i][0] = 0;
+    g_car_v.have[CAR_SPEED] = g_car_v.have[CAR_GEAR] = 0;   /* the unit stays: the kept top speed and best are shown in it */
+    for (int r = 0; r < CAR_ALL; ++r) g_car_quiet[r] = 0;
+    g_speed_text[0] = 0;
     for (int i = 0; i < CAR_SIG_N; ++i) { g_car_sig[i].ask = 0; g_car_sig[i].asks = 0; }   /* asked again at once */
     g_car_sig_told = 0;
     g_svy_on = file_exists(CPL_CARSURVEY_ON) && g_svy_found;
@@ -4374,7 +4358,7 @@ static void hmi_on_car(void*, int open) {
     g_stats_resend = 1;
     launch_reset();
     g_car_read = 0; g_car_opened = mono_ms();
-    cardata_lines();
+    speed_line();
     if (!g_car_ok) { clog("car data: page opened, nothing read (car data ready=0)"); return; }
     car_set_open(1);
     clog("car data: page opened");
@@ -5988,11 +5972,11 @@ static void ao_trigger() {
 static void ao_take(int* pending) {
     if (!*pending) return;
     if (g_cp_polling || g_ao_running || g_ao_need_unplug) *pending = 0;   /* our own session's re-enumeration */
-    /* The Car data page keeps the worker running while it is open, and ao_trigger does not start while the worker runs:
+    /* The Performance page keeps the worker running while it is open, and ao_trigger does not start while the worker runs:
        the phone waits for the page to close instead of being dropped. */
     else if (g_car_open && auto_busy_control()) {
         static int said = 0;
-        if (!said) { said = 1; clog("auto-open: iPhone waits until the Car data page closes"); }
+        if (!said) { said = 1; clog("auto-open: iPhone waits until the Performance page closes"); }
     }
     else if ((unsigned long)(mono_ms() - g_ao_last_end) >= (unsigned long)CPL_AUTO_COOLDOWN_MS || !g_ao_last_end) {
         *pending = 0;
@@ -6387,8 +6371,6 @@ static void settings_labels(void* app) {
     settings_label(app, MODEL_SET_KEEPPIC, MODEL_TICK_KEEPPIC, CPL_MSG_BTN_KEEPPIC, file_exists(CPL_KEEPPIC_ON));
     settings_label(app, MODEL_SET_NAV, MODEL_TICK_NAV, CPL_MSG_BTN_NAV_OUTSIDE, setting_nav_on());
     settings_label(app, MODEL_SET_POPUPS, MODEL_TICK_POPUPS, CPL_MSG_BTN_POPUPS, file_exists(CPL_POPUPS_ON));
-    b[tr_append(b, 0, sizeof b, CPL_MSG_BTN_CAR)] = 0;
-    ui(app, MODEL_CAR, b);
     menu_send_page(app, MP_SETTINGS);   /* Buttons, Display, Advanced */
 }
 /* keeppic.on: also takes effect at once (otherwise it is read at a display start). */

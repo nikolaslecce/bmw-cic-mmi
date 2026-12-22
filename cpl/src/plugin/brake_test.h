@@ -1,4 +1,4 @@
-/* The Car data page's 60-0 mph braking distance: pure logic, fed GPS speed samples (cm/s), no libc (C99 and C++).
+/* The Performance page's 60-0 mph braking distance: pure logic, fed GPS speed samples (cm/s), no libc (C99 and C++).
  * A run starts at the sample where the speed drops through BT_START_CMS (60 mph: previous >= it, this one under it);
  * from there each sample adds speed x dt (dt capped at BT_DT_CAP_MS) until the speed is under BT_STOP_CMS. A lost fix,
  * the speed back over 60 or BT_MAX_MS abort the run. The shortest distance is kept as the best.
@@ -70,23 +70,20 @@ static inline unsigned bt_put_uint(char* b, unsigned n, unsigned cap, unsigned l
 /* cm as whole meters, rounded. */
 static inline unsigned long bt_m(long cm) { return car_udiv((unsigned long)cm + 50, 100); }
 
-/* The line, terminated; its length. */
-static inline unsigned bt_text(const BrakeTest* t, char* b, unsigned cap) {
+static inline unsigned bt_put_dist(char* b, unsigned n, unsigned cap, int metric, long cm) {
+    n = bt_put_uint(b, n, cap, metric ? bt_m(cm) : car_udiv((unsigned long)cm * 3281 + 50000, 100000));
+    return bt_put(b, n, cap, metric ? " m" : " ft");
+}
+
+/* The line, terminated (feet, or meters when metric); its length. */
+static inline unsigned bt_text(const BrakeTest* t, int metric, char* b, unsigned cap) {
     unsigned n = 0;
     if (!cap) return 0;
     n = bt_put(b, n, cap, "60-0 mph  ");
     if (t->run) n = bt_put(b, n, cap, "braking...");
-    else if (t->last >= 0) {
-        n = bt_put_uint(b, n, cap, bt_m(t->last));
-        n = bt_put(b, n, cap, " m / ");
-        n = bt_put_uint(b, n, cap, car_udiv((unsigned long)t->last * 3281 + 50000, 100000));
-        n = bt_put(b, n, cap, " ft");
-    } else n = bt_put(b, n, cap, "--");
-    if (!t->run && t->best >= 0) {
-        n = bt_put(b, n, cap, "  (best ");
-        n = bt_put_uint(b, n, cap, bt_m(t->best));
-        n = bt_put(b, n, cap, " m)");
-    }
+    else if (t->last >= 0) n = bt_put_dist(b, n, cap, metric, t->last);
+    else n = bt_put(b, n, cap, "--");
+    if (!t->run && t->best >= 0) n = bt_put_dist(b, bt_put(b, n, cap, CAR_SEP "best "), cap, metric, t->best);
     b[n] = 0;
     return n;
 }

@@ -116,11 +116,12 @@ enum {
     ACTION_DARK_PAGE = 394, ACTION_DARK_FIRST = 395,   /* Settings' Dark mode button; 395..398: the modes of dark_mode.h in order */
     MODEL_DARK_FIRST = 450, MODEL_DARK_LINE = 454,     /* 450..453: those buttons' texts; the line under them */
     PAGE_DARK = 32, PAGE_DARK_FIRST = 33, EVENT_DARK = 408,
-    ACTION_CAR_PAGE = 400, ACTION_CAR_LINE = 404,      /* the main page's Car data button; the page's lines (no-op) */
-    MODEL_CAR = 455,                                   /* that button's label (sent by libcicplay) */
-    PAGE_CAR = 39, PAGE_CAR_FIRST = 40, EVENT_CAR = 409,   /* lines 40..45, their texts models 456..461 (libcicplay) */
-    /* the Car data page's g-force bars (components 46 sideways, 47 brake / accel): their values 462/463 (0..100, sent
-       by libcicplay as digits, out as numbers); their texts 464/465 (the rows 57/58 above them) */
+    ACTION_CONN_BAR = 404,   /* the main page's connect bar (no-op) */
+    /* the Performance page, BMW's Vehicle Info menu (CPPlugin.xml's second pluginApp): its rows 501..510 (no-op); their
+       texts models 456, 457, 464..469, all from libcicplay */
+    PAGE_PERF = 500, PAGE_PERF_FIRST = 501, ACTION_PERF_LINE = 470,
+    /* its g-force bars (components 502 sideways, 504 brake / accel): their values 462/463 (0..100, sent by libcicplay as
+       digits, out as numbers) */
     MODEL_TRAC_FIRST = 462,
     ACTION_MENU_FIRST = 800, ACTION_MENU_LAST = 843,   /* the settings menus' buttons: settings_menu.h MENU_ACTION_* */
     MODEL_STATUS = 382,
@@ -512,7 +513,7 @@ static int parcel_focus(const bmw::Parcel& p) {
     unsigned char b = 0;
     return g_parcel_u8 && g_parcel_avail && g_parcel_avail(&p) == 1 && g_parcel_u8(&p, b) ? b != 0 : -1;
 }
-/* The main page or the CarPlay screen gaining focus (or an event without the value): the Car data page is not on the
+/* The main page or the CarPlay screen gaining focus (or an event without the value): the Performance page is not on the
  * screen any more, so libcicplay stops reading the car. */
 static void sh_car_shut(int gained) { if (sh_hmi && gained != 0) sh_hmi->on_car(0, 0); }
 static void key_sample(int focus, const KeyMap* map) {
@@ -642,27 +643,25 @@ static bool onDarkLights(void* obj, const bmw::Parcel&) { return dark_choose(obj
 static bool onDarkNight(void* obj, const bmw::Parcel&) { return dark_choose(obj, DARK_AT_NIGHT); }
 static bool onDarkAlways(void* obj, const bmw::Parcel&) { return dark_choose(obj, DARK_ALWAYS); }
 
-/* ---------------- "Car data" page (state 39) ---------------- */
-/* libcicplay reads the car's signals only while this page is open (cpl_hmi.cpp: car data). The page losing focus
- * closes it; gaining focus, or an event without the value, opens it. The first line's (button 40) focus only opens it:
- * moving down the lines takes that focus away. The main page or the CarPlay screen gaining focus closes it too
- * (sh_car_shut), so BACK, MENU and CarPlay coming up stop the reading even without the page's own event. */
-static void sh_car_focus(void* obj, int gained, int page) {
-    if (sh_logs) sh_clog_val(page ? "car data page focus, gained (-1 not known)" : "car data line 1 focus, gained (-1 not known)", gained);
-    if (sh_hmi && (page || gained != 0)) sh_hmi->on_car(obj, gained != 0);
-}
-static bool onCarFocus(void* obj, const KeyMap& map) { sh_car_focus(obj, map_focus(&map), 1); return false; }
-static bool onCarLineFocus(void* obj, const KeyMap& map) { sh_car_focus(obj, map_focus(&map), 0); return false; }
-static bool onCarParcel(void* obj, const bmw::Parcel& p) { sh_car_focus(obj, parcel_focus(p), 1); return false; }
-static bool onCarLineParcel(void* obj, const bmw::Parcel& p) { sh_car_focus(obj, parcel_focus(p), 0); return false; }
-/* The main page's Car data button: libcicplay loaded as the Settings buttons load it (without starting CarPlay), the
- * page opened the way the Dark mode page is. Without libcicplay the page shows its "--". */
-static bool onCarPage(void* obj, const bmw::Parcel&) {
+/* ---------------- "Performance" page (state 500, BMW's Vehicle Info menu) ---------------- */
+/* BMW's menu opens the page itself: no action of ours runs, so its focus loads libcicplay when it is not loaded yet (as
+ * the Settings buttons do, without starting CarPlay). libcicplay reads the car's signals only while the page is open
+ * (cpl_hmi.cpp: car data): the page losing focus closes it; gaining focus, or an event without the value, opens it. The
+ * first row's (501) focus only opens it: moving down the rows takes that focus away. The main page or the CarPlay
+ * screen gaining focus closes it too (sh_car_shut). Without libcicplay the page shows its "--". The language is asked for
+ * here too: the CarPlay page, which asks for it, may not have been open. */
+static void sh_language_request(void* app);   /* below */
+static void sh_perf_focus(void* obj, int gained, int page) {
+    if (sh_logs) sh_clog_val(page ? "performance page focus, gained (-1 not known)" : "performance row 1 focus, gained (-1 not known)", gained);
+    if (gained == 0) { if (page && sh_hmi) sh_hmi->on_car(obj, 0); return; }
+    sh_language_request(obj);
     if (load_hmi(obj)) sh_hmi->on_car(obj, 1);
-    sh_trigger_event(obj, EVENT_CAR);
-    return true;
 }
-static bool onCarLine(void*, const bmw::Parcel&) { return true; }
+static bool onPerfFocus(void* obj, const KeyMap& map) { sh_perf_focus(obj, map_focus(&map), 1); return false; }
+static bool onPerfRowFocus(void* obj, const KeyMap& map) { sh_perf_focus(obj, map_focus(&map), 0); return false; }
+static bool onPerfParcel(void* obj, const bmw::Parcel& p) { sh_perf_focus(obj, parcel_focus(p), 1); return false; }
+static bool onPerfRowParcel(void* obj, const bmw::Parcel& p) { sh_perf_focus(obj, parcel_focus(p), 0); return false; }
+static bool onNothing(void*, const bmw::Parcel&) { return true; }
 
 /* ---------------- mmi.language (RHMI request model 431) ---------------- */
 /* Registered and read like vehicle.location (onLocation). Asked for when the page opens and on Connect (also
@@ -721,7 +720,6 @@ static void sh_settings_pre(void* obj) {
     sh_ui(obj, MODEL_SET_KEEPPIC, CPL_MSG_BTN_KEEPPIC);
     sh_ui(obj, MODEL_SET_NAV, CPL_MSG_BTN_NAV_OUTSIDE);
     sh_ui(obj, MODEL_SET_POPUPS, CPL_MSG_BTN_POPUPS);
-    sh_ui(obj, MODEL_CAR, CPL_MSG_BTN_CAR);
 }
 static void sh_page_open(void* obj) {
     sh_language_request(obj);
@@ -821,7 +819,7 @@ static void key_handlers(bmw::PluginApp* app) {
     AddMapSub add_map_sub = self ? (AddMapSub)dlsym(self, "_ZN3bmw9PluginApp17addHandlerWithMapEjjRKNS_8DelegateIbRKNS_3MapIjNS_7VariantEEEvvvEE") : 0;
     if (add_map && add_map_sub) {
         KeyHandler keys = {app, &onKeys}, focus = {app, &onFocus}, vis = {app, &onVisible}, page = {app, &onPageFocus}, dark = {app, &onDarkFocus};
-        KeyHandler car = {app, &onCarFocus}, car_line = {app, &onCarLineFocus};
+        KeyHandler perf = {app, &onPerfFocus}, perf_row = {app, &onPerfRowFocus};
         add_map(app, CP_KEYS, keys);
         add_map_sub(app, CP_SCREEN, 1, focus);
         add_map_sub(app, CP_SCREEN, CP_EVENT_VISIBLE, vis);
@@ -829,8 +827,8 @@ static void key_handlers(bmw::PluginApp* app) {
         add_map_sub(app, PAGE_MAIN_FIRST, 1, page);
         add_map_sub(app, PAGE_DARK, 1, dark);
         add_map_sub(app, PAGE_DARK_FIRST, 1, dark);
-        add_map_sub(app, PAGE_CAR, 1, car);
-        add_map_sub(app, PAGE_CAR_FIRST, 1, car_line);
+        add_map_sub(app, PAGE_PERF, 1, perf);
+        add_map_sub(app, PAGE_PERF_FIRST, 1, perf_row);
         sh_clog("key handlers: addHandlerWithMap");
         return;
     }
@@ -840,8 +838,8 @@ static void key_handlers(bmw::PluginApp* app) {
     h.stub = &onVisibleParcel; app->addHandler(CP_SCREEN, CP_EVENT_VISIBLE, h);
     h.stub = &onPageParcel; app->addHandler(PAGE_MAIN, 1, h); app->addHandler(PAGE_MAIN_FIRST, 1, h);
     h.stub = &onDarkParcel; app->addHandler(PAGE_DARK, 1, h); app->addHandler(PAGE_DARK_FIRST, 1, h);
-    h.stub = &onCarParcel; app->addHandler(PAGE_CAR, 1, h);
-    h.stub = &onCarLineParcel; app->addHandler(PAGE_CAR_FIRST, 1, h);
+    h.stub = &onPerfParcel; app->addHandler(PAGE_PERF, 1, h);
+    h.stub = &onPerfRowParcel; app->addHandler(PAGE_PERF_FIRST, 1, h);
     sh_clog_val("key handlers: Parcel (no addHandlerWithMap), readers found", g_parcel_u8 && g_parcel_avail);
 }
 
@@ -1081,8 +1079,8 @@ extern "C" void* cpl_create(bmw::IDispatcher& dispatcher, const char* name,
     sh_add(app, ACTION_DARK_FIRST + DARK_WITH_LIGHTS, &onDarkLights);
     sh_add(app, ACTION_DARK_FIRST + DARK_AT_NIGHT, &onDarkNight);
     sh_add(app, ACTION_DARK_FIRST + DARK_ALWAYS, &onDarkAlways);
-    sh_add(app, ACTION_CAR_PAGE, &onCarPage);
-    sh_add(app, ACTION_CAR_LINE, &onCarLine);
+    sh_add(app, ACTION_CONN_BAR, &onNothing);
+    sh_add(app, ACTION_PERF_LINE, &onNothing);
     MenuAdd<ACTION_MENU_LAST>::to(app);
     key_handlers(app);
     ptt_stock_capture(dlopen(0, 2));
