@@ -38,7 +38,8 @@ void cpl_meta_hmi_start(const CplMetaHmiHost* host);
 void cpl_meta_hmi_stop(void);
 
 /* Pure helper, exposed for the host tests. */
-/* UTF-8 -> UTF-16 (code points above U+FFFF and malformed bytes become '?'); at most cap - 1 units, NUL-terminated.
+/* UTF-8 -> UTF-16 (code points above U+FFFF and malformed bytes become '?'); at most cap - 1 units, NUL-terminated,
+ * then tidied (cpl_meta_text.h: control characters and line breaks a space, runs of spaces one, trimmed).
  * Returns the number of units. */
 unsigned cpl_meta_utf16(const char* utf8, unsigned short* out, unsigned cap);
 

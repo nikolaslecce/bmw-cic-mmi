@@ -634,6 +634,7 @@ static void visible_event(int vis) {
 #include "car_data.h"
 #include "conn_bar.h"
 #include "gforce.h"
+#include "drive_stats.h"
 #include "tui_key_scan.h"
 #include "hk_scan.h"
 #include "cpl_buttons.h"
@@ -671,6 +672,7 @@ static const IbaProfile* iba_profile_select() {
 static int auto_busy_control();
 static void auto_tick(void*);
 static void dark_tick(long);
+static void stats_tick(long);
 static void cardata_tick(long);
 static volatile int g_car_open = 0;                        /* the Car data page is open: the worker keeps ticking */
 static int auto_is_shutdown();
@@ -2467,6 +2469,7 @@ static void auto_tick(void* app) {
         prompt_tick(app, now);
         bg_tick(app, b, now);
         dark_tick(now);
+        stats_tick(now);
         cardata_tick(now);
     }
     {   /* player ended: tell the poll thread */
@@ -4035,23 +4038,32 @@ static void cardata_install(void* self) {
 }
 /* ---- g-force bars: the Car data page's two bars (CPPlugin.xml gauges 46 sideways, 47 brake / accel) ----
  * Every worker tick (~250 ms) while the page is open: Vehicle.CAccelerationVehicle's two 12-bit values (gforce.h:
- * longitudinal at +126, lateral at +128) give the bars (50 at 0 g, the ends at 0.5 g), and their texts (the rows above
- * the bars: "Sideways 0.12 g, pushed right", "Braking 0.25 g") at most twice a second. The bars' values go out as
- * digits (CPPlugin's sh_ui sends them as numbers). The signal is attached, told and asked as the survey does. With
- * logging, once a second while either value is 0.02 g or more (every 10 s otherwise): the bars, the signal's bytes and
- * both values. Only HmiMain's own requests. */
+ * longitudinal at +126, lateral at +128) give the bars (50 at 0 g, the ends at 0.5 g); their texts (the rows above the
+ * bars: "Sideways 0.12 g, pushed right", "Braking 0.25 g") at most twice a second. The bars' values go out as digits
+ * (CPPlugin's sh_ui sends them as numbers). Vehicle.CWheelSpeed's four u16 at +126.. (1/16 km/h each) give the speed
+ * the timers use (g_ws, speed_now). The signals are attached, told and asked as the survey does. Once a second while
+ * a wheel turns (every 10 s otherwise): the speeds, the bars, CSteeringWheelAngle's and CAccelerationVehicle's bytes and
+ * the GPS speed (CPos_Position, CGPS_RawData), to check the units. Only HmiMain's own requests. */
 enum { MODEL_TRAC_BAR = 462, MODEL_TRAC_TEXT = 464, TRAC_TEXT_MS = 500, TRAC_LOG_MS = 1000,
-       TRAC_LOG_IDLE_MS = 10000, TRAC_ASK_MS = 3000, TRAC_ASK_RARE_MS = 30000, TRAC_SIG_N = 1 };
+       TRAC_LOG_IDLE_MS = 10000, TRAC_ASK_MS = 3000, TRAC_ASK_RARE_MS = 30000, TRAC_SIG_N = 3 };
 struct TracSig { unsigned short at, fn; unsigned char bytes; const char* vt; };
 static const TracSig kTracSig[TRAC_SIG_N] = {
+    {8480, 0x712, 24, "_ZTVN11CPxyVehicle11CWheelSpeedE"},
+    {6740, 0x505, 24, "_ZTVN11CPxyVehicle19CSteeringWheelAngleE"},
     {6344, 0x500, 20, "_ZTVN11CPxyVehicle20CAccelerationVehicleE"}};
 struct TracState { unsigned long vptr; char* told; long ask; unsigned char added, there; };
 static TracState g_trac[TRAC_SIG_N];
+/* The wheels' mean speed (cm/s) and when it was read (HMI thread only: trac_tick writes, speed_now reads). */
+enum { WS_FRESH_MS = 1000 };
+static int g_ws_ok = 0;
+static long g_ws_at = 0;
+static unsigned long g_ws_cms = 0;
 static int g_trac_found = 0, g_trac_bar[2] = {-1, -1};
 static long g_trac_text_at = 0, g_trac_log_at = 0;
 static char g_trac_text[2][48];
 static void trac_install(void* self) {
     g_trac_found = 0;
+    g_ws_ok = 0;
     for (int i = 0; i < TRAC_SIG_N; ++i) {
         unsigned long* vt = (unsigned long*)dlsym(self, kTracSig[i].vt);
         int ok = vt && vt[5] == g_car_dc[7].at && vt[15] == g_car_dc[4].at;
@@ -4084,6 +4096,10 @@ static char* trac_sig(int i, char* p, long now) {
     if (there != st.there) { st.there = (unsigned char)there; car_log("g-force: ", s.vt, there ? " has a value" : " has no value"); }
     return there ? sig : 0;
 }
+static unsigned trac_u16(const char* sig, unsigned off) {
+    const unsigned char* b = (const unsigned char*)sig + off;
+    return b[0] | (unsigned)b[1] << 8;
+}
 static void trac_send_bar(int k, int v) {
     if (v == g_trac_bar[k] || !g_host.ui) return;
     g_trac_bar[k] = v;
@@ -4105,7 +4121,11 @@ static void trac_tick(long now) {
     char* p = (char*)((void* (*)(int))kCarProxy1121A[CAR_PX_VEHICLE].get.at)(0);
     int up = p && *(unsigned long*)p == g_car_px_vptr[CAR_PX_VEHICLE] && *(int*)(p + 88) == 2 && *(void**)(p + 52);
     if (!up) p = 0;
-    char* ac = trac_sig(0, p, now);
+    char* w = trac_sig(0, p, now);
+    unsigned v[4] = {0, 0, 0, 0};
+    if (w) for (int k = 0; k < 4; ++k) v[k] = trac_u16(w, 126 + 2 * k);
+    if (w) { g_ws_cms = ws_cms(ws_avg4(v[0], v[1], v[2], v[3])); g_ws_at = now ? now : 1; g_ws_ok = 1; }
+    char* ac = trac_sig(2, p, now);
     int lon = 0, lat = 0;
     if (ac) {
         const unsigned char* a = (const unsigned char*)ac;
@@ -4113,23 +4133,136 @@ static void trac_tick(long now) {
     }
     trac_send_bar(0, ac ? gf_bar(lat) : 50);
     trac_send_bar(1, ac ? gf_bar(lon) : 50);
+    int pos_ok = 0, raw_ok = 0; short pos_spd = 0, raw_spd = 0; long pos_age = -1, raw_age = -1;
+    if (g_gps_mtx_ready) pthread_mutex_lock(g_gps_mtx);
+    if (g_pos_raw.captured) { pos_ok = g_pos_raw.valid; pos_spd = g_pos_raw.spd; pos_age = now - g_pos_raw.at_ms; }
+    if (g_gps_raw.valid) { raw_ok = 1; raw_spd = g_gps_raw.spd; raw_age = now - g_gps_raw.at_ms; }
+    if (g_gps_mtx_ready) pthread_mutex_unlock(g_gps_mtx);
     if (!g_trac_text_at || now - g_trac_text_at >= TRAC_TEXT_MS) {
         g_trac_text_at = now ? now : 1;
         char t[48];
         gf_text(t, sizeof t, GF_SIDE, lat, ac != 0); trac_send_text(0, t);
         gf_text(t, sizeof t, GF_LONG, lon, ac != 0); trac_send_text(1, t);
     }
-    int felt = gf_cg(lat) >= GF_DIR_MIN_CG || gf_cg(lon) >= GF_DIR_MIN_CG;
-    if (!g_logs || (g_trac_log_at && now - g_trac_log_at < (felt ? TRAC_LOG_MS : TRAC_LOG_IDLE_MS))) return;
+    char* st = trac_sig(1, p, now);
+    int moving = v[0] || v[1] || v[2] || v[3];
+    if (!g_logs || (g_trac_log_at && now - g_trac_log_at < (moving ? TRAC_LOG_MS : TRAC_LOG_IDLE_MS))) return;
     g_trac_log_at = now ? now : 1;
-    char b[120]; unsigned n = put_str(b, 0, "g-force: bars ");
-    n = put_int(b, n, g_trac_bar[0]); b[n++] = ' '; n = put_int(b, n, g_trac_bar[1]);
+    char b[300]; unsigned n = put_str(b, 0, "g-force: wheels");
+    if (w) for (int k = 0; k < 4; ++k) { b[n++] = ' '; n = put_int(b, n, (int)v[k]); }
+    else n = put_str(b, n, " --");
+    n = put_str(b, n, " bars "); n = put_int(b, n, g_trac_bar[0]); b[n++] = ' '; n = put_int(b, n, g_trac_bar[1]);
+    n = put_str(b, n, " steer"); n = trac_bytes(b, n, st, 124, 136);
     n = put_str(b, n, " accel"); n = trac_bytes(b, n, ac, 124, 132);
-    n = put_str(b, n, " lat "); n = put_int(b, n, lat); n = put_str(b, n, " lon "); n = put_int(b, n, lon);
+    n = put_str(b, n, " pos "); n = put_int(b, n, pos_spd); n = put_str(b, n, " cm/s valid "); n = put_int(b, n, pos_ok);
+    n = put_str(b, n, " age "); n = put_int(b, n, (int)pos_age);
+    n = put_str(b, n, " raw "); n = put_int(b, n, raw_spd); n = put_str(b, n, " cm/s valid "); n = put_int(b, n, raw_ok);
+    n = put_str(b, n, " age "); n = put_int(b, n, (int)raw_age);
+    n = put_str(b, n, " wheels "); n = put_int(b, n, (int)(w ? g_ws_cms : 0)); n = put_str(b, n, " cm/s g lat ");
+    n = put_int(b, n, lat); n = put_str(b, n, " lon "); n = put_int(b, n, lon);
     b[n] = 0; clog(b);
+}
+/* Drive stats (drive_stats.h): the top GPS speed (CPos_Position) and the time moving since the plugin started, fed
+ * with each new position the worker sees (any page); the page's last line, in the car's distance unit (mph when not
+ * known), at most once a second while the page is open, only when it changed. */
+enum { MODEL_STATS = 467, STATS_TEXT_MS = 1000 };
+static DriveStats g_stats = {0, 0, 0, 0, 0};
+static long g_stats_at = 0;                               /* the position's capture time last fed */
+static long g_stats_text_at = 0;
+static char g_stats_text[48];
+static volatile int g_stats_resend = 0;                   /* the page opened: send the line again */
+/* The page's 60-0 mph braking line (model 469, brake_test.h): fed with the same new fixes (any page), sent on change
+ * while the page is open; a finished run logged. */
+#include "brake_test.h"
+enum { MODEL_BRAKE = 469 };
+static BrakeTest g_brake = {0, 0, 0, 0, 0, 0, -1, -1, -1};
+static char g_brake_text[48];
+/* The speed the timers and stats use: the wheels' (gforce.h, read by trac_tick while the Car data page is open, fresh
+ * within WS_FRESH_MS), else the GPS position's (CarPlay's hook: only while a session has run). */
+static void speed_now(long now, int* valid, int* spd, long* at) {
+    if (g_ws_ok && g_ws_at && now - g_ws_at <= WS_FRESH_MS) { *valid = 1; *spd = (int)g_ws_cms; *at = g_ws_at; return; }
+    if (g_gps_mtx_ready) pthread_mutex_lock(g_gps_mtx);
+    if (g_pos_raw.captured) { *valid = g_pos_raw.valid; *spd = g_pos_raw.spd; *at = g_pos_raw.at_ms; }
+    if (g_gps_mtx_ready) pthread_mutex_unlock(g_gps_mtx);
+}
+static void stats_tick(long now) {
+    int valid = 0, spd = 0; long at = 0;
+    speed_now(now, &valid, &spd, &at);
+    if (!valid) { ds_feed(&g_stats, now, 0, 0); bt_feed(&g_brake, now, 0, 0); }
+    else if (at != g_stats_at) { g_stats_at = at; ds_feed(&g_stats, now, spd, 1); bt_feed(&g_brake, at, spd, 1); }
+    if (g_stats_resend) { g_stats_resend = 0; g_stats_text[0] = 0; g_stats_text_at = 0; g_brake_text[0] = 0; }
+    long bcm = bt_done(&g_brake);
+    if (bcm >= 0 && g_logs) {
+        char lb[48]; unsigned ln = put_str(lb, 0, "brake: 60-0 "); ln = bt_put_uint(lb, ln, sizeof lb, bt_m(bcm));
+        ln = bt_put(lb, ln, sizeof lb, " m"); lb[ln] = 0; clog(lb);
+    }
+    if (g_car_open && g_host.ui) {
+        char bt[48]; bt_text(&g_brake, bt, sizeof bt);
+        if (!str_eq(bt, g_brake_text)) { copy_str(g_brake_text, bt, sizeof g_brake_text); g_host.ui(g_app, MODEL_BRAKE, bt); }
+    }
+    if (!g_car_open || !g_host.ui || (g_stats_text_at && now - g_stats_text_at < STATS_TEXT_MS)) return;
+    g_stats_text_at = now ? now : 1;
+    int metric = g_car_v.have[CAR_U_DIST] && g_car_v.v[CAR_U_DIST] == 0;
+    char t[48];
+    ds_text(&g_stats, metric, t, sizeof t);
+    if (str_eq(t, g_stats_text)) return;
+    copy_str(g_stats_text, t, sizeof g_stats_text);
+    g_host.ui(g_app, MODEL_STATS, t);
+}
+/* The page's 0-60 mph line (model 466, launch_timer.h): fed each new GPS fix while the page is open (a fix older
+ * than LAUNCH_STALE_MS counts as lost), sent on change; a finished run logged. */
+#include "launch_timer.h"
+enum { MODEL_LAUNCH = 466, LAUNCH_STALE_MS = 2000 };
+static LaunchTimer g_launch;
+/* The page's quarter-mile line (model 468, quarter_mile.h), fed the same way. */
+#include "quarter_mile.h"
+enum { MODEL_QM = 468 };
+static QuarterMile g_qm;
+static long g_qm_fix = 0;
+static char g_qm_text[48];
+static int g_launch_init = 0;
+static long g_launch_fix = 0;
+static char g_launch_text[48];
+static void launch_reset() {
+    if (!g_launch_init) { lt_reset(&g_launch); qm_reset(&g_qm); g_launch_init = 1; }
+    g_launch_text[0] = 0; g_launch_fix = 0;
+    g_qm_text[0] = 0; g_qm_fix = 0;
+}
+static void launch_tick(long now) {
+    if (!g_launch_init) launch_reset();
+    int valid = 0, spd = 0; long at = 0;
+    speed_now(now, &valid, &spd, &at);
+    if (!valid || !at || now - at > LAUNCH_STALE_MS) lt_feed(&g_launch, now, 0, 0);
+    else if (at != g_launch_fix) { g_launch_fix = at; lt_feed(&g_launch, at, spd < 0 ? 0 : spd, 1); }
+    long ms = lt_done(&g_launch);
+    if (ms >= 0 && g_logs) {
+        char b[48]; unsigned n = put_str(b, 0, "launch: 0-60 "); n = lt_put_secs(b, n, sizeof b, ms); b[n] = 0; clog(b);
+    }
+    char t[48]; lt_text(&g_launch, t, sizeof t);
+    if (str_eq(t, g_launch_text) || !g_host.ui) return;
+    copy_str(g_launch_text, t, sizeof g_launch_text);
+    g_host.ui(g_app, MODEL_LAUNCH, t);
+}
+static void qm_tick(long now) {
+    if (!g_launch_init) launch_reset();
+    int valid = 0, spd = 0; long at = 0;
+    speed_now(now, &valid, &spd, &at);
+    if (!valid || !at || now - at > LAUNCH_STALE_MS) qm_feed(&g_qm, now, 0, 0);
+    else if (at != g_qm_fix) { g_qm_fix = at; qm_feed(&g_qm, at, spd < 0 ? 0 : spd, 1); }
+    long ms = qm_done(&g_qm);
+    if (ms >= 0 && g_logs) {
+        char b[48]; unsigned n = put_str(b, 0, "quarter: 1/4 mi "); n = lt_put_secs(b, n, sizeof b, ms);
+        n = lt_put(b, n, sizeof b, " @ "); n = qm_put_uint(b, n, sizeof b, (unsigned long)g_qm.last_mph);
+        n = lt_put(b, n, sizeof b, " mph"); b[n] = 0; clog(b);
+    }
+    char t[48]; qm_text(&g_qm, t, sizeof t);
+    if (str_eq(t, g_qm_text) || !g_host.ui) return;
+    copy_str(g_qm_text, t, sizeof g_qm_text);
+    g_host.ui(g_app, MODEL_QM, t);
 }
 static void cardata_tick(long now) {
     if (g_car_open && g_car_ok) trac_tick(now);
+    if (g_car_open) { launch_tick(now); qm_tick(now); }
     if (!g_car_open || !g_car_ok || (g_car_read && now - g_car_read < CAR_READ_MS)) return;
     g_car_read = now ? now : 1;
     char* px[CAR_PX_N];
@@ -4238,13 +4371,15 @@ static void hmi_on_car(void*, int open) {
     g_svy_on = file_exists(CPL_CARSURVEY_ON) && g_svy_found;
     if (g_svy_on) survey_reset();
     trac_reset();
+    g_stats_resend = 1;
+    launch_reset();
     g_car_read = 0; g_car_opened = mono_ms();
     cardata_lines();
     if (!g_car_ok) { clog("car data: page opened, nothing read (car data ready=0)"); return; }
     car_set_open(1);
     clog("car data: page opened");
     if (g_logs) {
-        char b[64]; unsigned n = put_str(b, 0, "g-force: on, signal recognised="); n = put_int(b, n, g_trac_found);
+        char b[80]; unsigned n = put_str(b, 0, "g-force: on, "); n = put_int(b, n, g_trac_found); n = put_str(b, n, " of 3 signals recognised");
         b[n] = 0; clog(b);
     }
     if (g_svy_on && g_logs) {
@@ -4611,9 +4746,11 @@ static void key_send(int which, int v) {
 /* Knob, its push, BACK and the tilts, which HmiMain gives CarPlay's page while it is shown: 1 = done here, 0 = the
  * default (cp_forward_key). stock: nothing is sent, the car has no use for them on this page. */
 static int page_key(unsigned key, int steps, int down) {
-    if (key == 13 || key == 14 || down) call_list_key_stop();
+    if (key != 13 && key != 14 && down) call_list_key_stop();
     if (key == 13 || key == 14) {
         int act = cpl_button_dir_action(btn_cfg(), CPL_BTN_KNOB, key == 14);
+        cpl_call_list_knob(&g_cl, act, mono_ms(), call_list_why_not());   /* a knob step keeps list mode on */
+        call_list_note();
         if (act == CPL_ACT_KNOB_RIGHT || act == CPL_ACT_KNOB_LEFT) {
             g_cp_input(CICPLAY_IN_KNOB, act == CPL_ACT_KNOB_RIGHT ? steps : -steps, 0);
         } else if (act != CPL_ACT_STOCK && btn_act_ready(act)) {

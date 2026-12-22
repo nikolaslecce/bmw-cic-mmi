@@ -143,7 +143,7 @@ take `buttons.txt` off the stick. To undo it, rename `buttons.txt.bak` back.
 See [`CPLSET/buttons.txt`](stick/CPLSET/buttons.txt) on the USB stick. Defaults:
 
 - **iDrive controller** (active while CarPlay is on screen and not under camera/PDC; `tel` and `nav_outside` also outside CarPlay, below): `menu` (default `home`), `option` (`cic_home`), `media` / `cd` (`now_playing`), `radio` (`stock`), `tel` (`phone`), `nav` (`maps`), `back` (`back`), `knob` (turned: `knob`), `knob_press` (`select`), `tilt_up` / `tilt_down` / `tilt_left` / `tilt_right` (`pan`).
-- **Phone list from the steering wheel**: `call_list` (default `on`). When the steering-wheel telephone button (`mfl_tel=call`) or the iDrive's TEL (`tel=phone` or `call`) opens CarPlay's Phone app, the steering-wheel skip buttons move through its list (one step a press, next = down) and the telephone button calls the highlighted entry, as the stock CIC does with its own phone list. It ends when a call rings or starts, another key is used, CarPlay leaves the screen, or 10 s pass without a press; skip then changes tracks again. CarPlay does not tell the car what it shows, so only these buttons' own opening of the Phone app starts it (`call list:` in the log). `off`: skip always changes tracks.
+- **Phone list from the steering wheel**: `call_list` (default `on`). When the steering-wheel telephone button (`mfl_tel=call`) or the iDrive's TEL (`tel=phone` or `call`) opens CarPlay's Phone app, the steering-wheel skip buttons move through its list (one step a press, next = down) and the telephone button calls the highlighted entry, as the stock CIC does with its own phone list. The iDrive knob moves the same list and keeps this going. It ends when a call rings or starts, another key is used, CarPlay leaves the screen, or 10 s pass without a press; skip then changes tracks again. CarPlay does not tell the car what it shows, so only these buttons' own opening of the Phone app starts it (`call list:` in the log). `off`: skip always changes tracks.
 - **TEL outside CarPlay**: while a CarPlay session runs, TEL (`tel=phone` or `call`) opens CarPlay's Phone list from any CIC screen too, as the telephone button does: CarPlay's page comes up. Without a session, under the camera or PDC, or with `tel=stock`, TEL opens the BMW phone as before; with the BMW phone already in front TEL stays BMW's.
 - **NAV outside CarPlay**: `nav_outside` (default `stock`) is the NAV hardkey while a CarPlay session runs but CarPlay is not on screen (CIC menus, radio, ...): `maps`, `now_playing`, `phone` or `music` opens that CarPlay screen in place of BMW navigation; `stock` keeps BMW navigation. Inside BMW navigation NAV stays BMW's (map / menu), not under camera/PDC either, and without a session NAV is always BMW's. On the CIC's own screens HmiMain handles TEL and NAV itself: the plugin finds, in HmiMain's own code, the calls the main menu's TEL and NAV functions make to open the BMW phone and the navigation, and one hook takes only those (`CIC screens: TEL key switch=` and `NAV key switch=` in the log; a key whose calls are not found stays BMW's).
 - **Steering wheel / center stack**: `mfl_voice` / `ptt` (`siri`), `mfl_tel` (`call`), `mfl_skip` (`skip`), `panel_skip` (`skip`), and on F-series wheels `mfl_wheel` / `wheel` (scroll wheel turned: `skip`, one track a flick), `mfl_wheel_press` / `wheel_press` (short push: `play_pause`), `mfl_wheel_hold` / `wheel_hold` (held 0.7 s or longer, sent on the release: `stock`, nothing).
@@ -175,12 +175,18 @@ while it is open (BACK returns to the CarPlay page; no phone or CarPlay session 
 - G-force, at the top: two bars, sideways and brake / accel, each under its value ("Sideways 0.12 g, pushed right",
   "Braking 0.25 g"). The middle of a bar is 0 g and its ends 0.5 g; the bars move four times a second
   (`g-force:` lines in `plugin.log`)
+- 0-60 mph and quarter-mile times, each with the best so far: "ready" after a full second stopped, and a run starts when
+  the car moves off with the page open
 - Engine and oil temperature
 - Outside temperature
 - Fuel and range
 - Average consumption and average speed (on-board computer 1)
 - Engine speed, speed and gear
 - Mileage
+- Top speed and time moving, and the 60-0 mph braking distance, since the plugin started
+
+The timers, the top speed and the braking distance use the wheels' speed while the page is open, else the GPS speed
+(which the plugin has only once a CarPlay session has run).
 
 Each reading is taken the way BMW's own Car Data Service in HmiMain takes it (the same signal, field and scaling) and
 shown in the units set on the CIC: °C or °F, km or miles, litres or US / UK gallons; the averages come in the unit

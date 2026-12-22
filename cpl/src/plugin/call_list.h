@@ -87,6 +87,13 @@ static int cpl_call_list_call(struct CplCallList* cl, long now, int why_not) {
     cpl_call_list_stop(cl, CPL_CL_SELECT);
     return CPL_ACT_SELECT;
 }
+/* The iDrive knob turned on CarPlay's page, set to act (buttons.txt knob=). A knob step moves the same list the skip
+ * does, so list mode goes on and its timer restarts; any other knob action is another key and ends it. */
+static void cpl_call_list_knob(struct CplCallList* cl, int act, long now, int why_not) {
+    if (!cpl_call_list_live(cl, now, why_not)) return;
+    if (act == CPL_ACT_KNOB_RIGHT || act == CPL_ACT_KNOB_LEFT) cl->last_ms = now;
+    else cpl_call_list_stop(cl, CPL_CL_KEY);
+}
 /* Why list mode ended since the last look (CPL_CL_NONE: it did not), for the log. */
 static int cpl_call_list_take_ended(struct CplCallList* cl) {
     int why = cl->ended;
