@@ -2,7 +2,8 @@
  * Armed ("ready") after a full second stopped (under LT_MOVE_CMS with a valid fix); a run starts at the last stopped
  * sample once the speed rises past LT_MOVE_CMS and ends where the speed crosses LT_TARGET_CMS (60 mph), interpolated
  * between the two samples around it. A lost fix, falling back under LT_MOVE_CMS or LT_MAX_MS without reaching 60
- * abort the run. The lowest time is kept as the best. Host tests: bmw-cic-mmi-notes/tests/launch_timer_test.c. */
+ * abort the run. The lowest time is kept as the best. The line is only ever a number: empty (the page hides its row)
+ * until a run has finished, then the last time, which stays until the next one. Host tests: bmw-cic-mmi-notes/tests/launch_timer_test.c. */
 #ifndef LAUNCH_TIMER_H
 #define LAUNCH_TIMER_H
 #include "car_data.h"   /* car_udiv: no libc division in the plugin */
@@ -78,18 +79,13 @@ static inline unsigned lt_put_secs(char* b, unsigned n, unsigned cap, long ms) {
     return lt_put(b, n, cap, " s");
 }
 
-/* The line, terminated; its length. */
+/* "0-60 mph  7.9 s · best 7.6 s", empty before the first finished run; terminated; its length. */
 static inline unsigned lt_text(const struct LaunchTimer* t, char* b, unsigned cap) {
     unsigned n = 0;
     if (!cap) return 0;
-    n = lt_put(b, n, cap, "0-60 mph  ");
-    if (t->state == LT_RUN) n = lt_put(b, n, cap, "timing...");
-    else if (t->state == LT_READY) n = lt_put(b, n, cap, "ready");
-    else if (t->last >= 0) n = lt_put_secs(b, n, cap, t->last);
-    else n = lt_put(b, n, cap, "--");
-    if (t->state != LT_RUN && t->best >= 0) {
-        n = lt_put(b, n, cap, CAR_SEP "best ");
-        n = lt_put_secs(b, n, cap, t->best);
+    if (t->last >= 0) {
+        n = lt_put_secs(b, lt_put(b, n, cap, "0-60 mph  "), cap, t->last);
+        n = lt_put_secs(b, lt_put(b, n, cap, CAR_SEP "best "), cap, t->best);
     }
     b[n] = 0;
     return n;

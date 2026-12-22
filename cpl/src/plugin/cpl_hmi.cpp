@@ -144,7 +144,7 @@ enum {
     MODEL_TICK_KEEPPIC = 970, MODEL_TICK_NAV = 971, MODEL_TICK_POPUPS = 972, /* ... and their ticks (cpl_hmi_api.h) */
     MODEL_SETTINGS = 446,   /* the main page's Settings button's label */
     MODEL_DARK_LINE = 454,  /* the Dark mode page's line under its choices */
-    MODEL_SPEED = 456,      /* the Performance page's speed and gear */
+    MODEL_SPEED = 456,      /* the Performance page's speed, gear and top speed */
     MODEL_CONN_BAR = 480,   /* the main page's connect bar (a gauge, 0..100; conn_bar.h) */
     EVENT_OPEN_CP = 402, EVENT_MAIN = 406
 };
@@ -3843,6 +3843,50 @@ static void hmi_on_dark(void*, int mode) {
     dark_line();
 }
 
+/* ---- a component's on/off property ----
+ * PluginApp::setProperty, as BMW's own plugins show and hide a row: 3 is "visible" (HMI thread). Used by the Performance
+ * page's rows and by popups.on (page 410 in full screen). */
+typedef void (*ParcelFromBool)(void*, bool);
+typedef void (*ParcelFromInt)(void*, int);
+typedef void (*ParcelDtor)(void*);
+typedef void (*SetPropertyFn)(void*, unsigned, unsigned, const void*);
+enum { PROP_VISIBLE = 3, PROP_X = 20, PROP_Y = 21 };
+static ParcelFromBool g_prop_parcel = 0;
+static ParcelFromInt g_prop_parcel_int = 0;               /* prop_num only: may be missing */
+static ParcelDtor g_prop_parcel_dtor = 0;
+static SetPropertyFn g_prop_set = 0;
+static int g_prop_looked = 0;
+static int prop_ok() {
+    if (!g_prop_looked) {
+        void* self = dlopen(0, 2);
+        if (!self) return 0;
+        g_prop_looked = 1;
+        g_prop_parcel = (ParcelFromBool)dlsym(self, "_ZN3bmw6ParcelC1Eb");
+        g_prop_parcel_int = (ParcelFromInt)dlsym(self, "_ZN3bmw6ParcelC1Ei");
+        g_prop_parcel_dtor = (ParcelDtor)dlsym(self, "_ZN3bmw6ParcelD1Ev");
+        g_prop_set = (SetPropertyFn)dlsym(self, "_ZN3bmw9PluginApp11setPropertyEjjRKNS_6ParcelE");
+        if (!g_prop_parcel || !g_prop_parcel_dtor || !g_prop_set) clog("Parcel(bool), ~Parcel or setProperty not found");
+    }
+    return g_prop_parcel && g_prop_parcel_dtor && g_prop_set;
+}
+/* 1: asked for. */
+static int prop_set(unsigned component, unsigned prop, int on) {
+    if (!g_app || !prop_ok()) return 0;
+    unsigned long parcel[16];   /* bmw::Parcel is 20 bytes */
+    g_prop_parcel(parcel, on != 0);
+    g_prop_set(g_app, component, prop, parcel);
+    g_prop_parcel_dtor(parcel);
+    return 1;
+}
+/* A property that is a number: 20 and 21, a component's place below the title (HmiMain takes a 4-byte parcel as one). */
+static void prop_num(unsigned component, unsigned prop, int v) {
+    if (!g_app || !prop_ok() || !g_prop_parcel_int) return;
+    unsigned long parcel[16];
+    g_prop_parcel_int(parcel, v);
+    g_prop_set(g_app, component, prop, parcel);
+    g_prop_parcel_dtor(parcel);
+}
+
 /* ---- the Performance page (CPPlugin.xml state 500, in BMW's Vehicle Info menu) ---- */
 /* car_data.h decodes, performance.h and the timers' headers make the lines; car_sigs_1121a.h says where each reading is
  * in HmiMain 1121A, as BMW's own Car Data Service code reads it. While the page is open, once a second on the HMI thread (auto_tick): each proxy's instance,
@@ -3869,7 +3913,8 @@ static unsigned char g_car_logged[CAR_ALL];               /* the first value log
 static unsigned char g_car_quiet[CAR_ALL];                /* "no value" logged (once per page open) */
 static int g_car_sig_told = 0;                            /* why each signal has none: logged (once per page open) */
 static long g_car_read = 0, g_car_opened = 0;
-static char g_speed_text[48];                             /* the speed and gear line the page shows */
+static char g_speed_text[64];                             /* the speed, gear and top speed line the page shows */
+static PerfTop g_top = {0, 0};                            /* the top speed since the plugin started (stats_tick) */
 static const DarkCode* const g_car_dc = kDarkCode1121A;
 
 static unsigned long car_raw(const char* sig, const CarField& f) {
@@ -3882,11 +3927,11 @@ static void car_log(const char* a, const char* b, const char* c) {
     if (!g_logs) return;
     char t[160]; unsigned n = put_str(t, 0, a); n = put_str(t, n, b); n = put_str(t, n, c); t[n] = 0; clog(t);
 }
-/* The speed and gear line, "Gear" in the page's language; sent when it changed. */
+/* The speed, gear and top speed line, "Gear" in the page's language; sent when it changed. */
 static void speed_line() {
-    char w[32], t[48];
+    char w[32], t[sizeof g_speed_text];
     w[tr_append(w, 0, sizeof w, CPL_MSG_CAR_GEAR)] = 0;
-    perf_speed_text(&g_car_v, w, t, sizeof t);
+    perf_speed_text(&g_car_v, w, &g_top, t, sizeof t);
     if (str_eq(t, g_speed_text)) return;
     copy_str(g_speed_text, t, sizeof g_speed_text);
     ui(g_app, MODEL_SPEED, t);
@@ -4025,10 +4070,10 @@ static void cardata_install(void* self) {
         n = put_int(b, n, found); n = put_str(b, n, " of "); n = put_int(b, n, CAR_SIG_N); n = put_str(b, n, ")"); b[n] = 0; clog(b);
     }
 }
-/* ---- g-force: the Performance page's two bars (CPPlugin.xml gauges 502 sideways, 504 brake / accel) and peak line ----
+/* ---- g-force: the Performance page's two bars (CPPlugin.xml gauges 501 sideways, 502 brake / accel) and peak line ----
  * Every worker tick (~250 ms) while the page is open: Vehicle.CAccelerationVehicle's two 12-bit values (gforce.h:
- * longitudinal at +126, lateral at +128) give the bars (50 at 0 g, the ends at 0.5 g); their texts (the rows above the
- * bars: "Sideways 0.12 g, right", "Braking 0.25 g") and the peaks since the plugin started (performance.h, while the
+ * longitudinal at +126, lateral at +128) give the bars (50 at 0 g, the ends at 0.5 g); their texts (on the bars'
+ * own rows: "Sideways 0.12 g", "Braking 0.25 g") and the peaks since the plugin started (performance.h, while the
  * page is open) at most twice a second. The bars' values go out as digits
  * (CPPlugin's sh_ui sends them as numbers). Vehicle.CWheelSpeed's four u16 at +126.. (1/16 km/h each) give the speed
  * the timers use (g_ws, speed_now). The signals are attached, told and asked as the survey does. Once a second while
@@ -4104,11 +4149,153 @@ static void line_send(int model, char* shown, const char* t) {
     copy_str(shown, t, 48);
     g_host.ui(g_app, model, t);
 }
+/* A timing row (PAGE_ROW_*): CPPlugin.xml has it hidden, and it is shown once there is a number (t not empty). The number
+ * goes out first. Again after the page opened (shown empty). */
+static void row_send(unsigned row, int model, char* shown, const char* t) {
+    if (!t[0] || !prop_ok()) return;
+    int first = !shown[0];
+    line_send(model, shown, t);
+    if (first) prop_set(row, PROP_VISIBLE, 1);
+}
 static unsigned trac_bytes(char* b, unsigned n, const char* sig, unsigned from, unsigned to) {
     static const char hx[] = "0123456789abcdef";
     if (!sig) return put_str(b, n, " --");
     for (unsigned j = from; j < to; ++j) { unsigned char c = (unsigned char)sig[j]; b[n++] = ' '; b[n++] = hx[c >> 4]; b[n++] = hx[c & 15]; }
     return n;
+}
+/* ---- the Performance page's g-force circle and chart (CPPlugin.xml states 520 and 540) ----
+ * The circle and its dot are two pictures, made and sent once, when the page opens (0.12 s on the car); then only the dot's
+ * place is sent. (Drawing the circle with its dot again for each move looked the same and took those 0.12 s of the HMI
+ * thread every time.) The chart, a test, is BMW's own bar chart, a bar a second.
+ * Fed by trac_tick, so 1121A only. HMI thread. HmiMain copies a picture and a table before updateModel returns: ours are
+ * freed at once. bmw::Image is 32 bytes and has no exported destructor: its two members' are called, the stream at 4 and
+ * the string at 0. A table is a map of cells (row * columns + column), each an 8-byte object holding a UTF-16 text, as
+ * BMW's lists get theirs. */
+#include "gforce_circle.h"
+#include "gforce_chart.h"
+enum { VIEW_DOT = 2, VIEW_CHART = 3 };                     /* cpl_hmi_api.h on_car; 1: the Performance page itself */
+enum { MODEL_VIEW_LINE = 481, MODEL_VIEW_CHART_LINE = 483, MODEL_VIEW_CIRCLE = 484, MODEL_VIEW_DOT = 485,
+       MODEL_VIEW_CHART = 487, MODEL_VIEW_DOT_TEXT = 488, VIEW_DOT_PICTURE = 523 };
+typedef void (*ViewObj)(void*);
+typedef void (*ViewSend)(void* app, unsigned model, const void* object);
+struct ViewFns {
+    void (*image)(void*, const unsigned char*, unsigned);
+    ViewObj stream_dtor, string_dtor;
+    ViewSend send_image, send_table;
+    void* (*make)(unsigned);
+    void (*map)(void*, int);
+    void** (*map_at)(void*, const unsigned*);
+    ViewObj map_clear;
+    void (*wide)(void*, const unsigned short*);
+    void (*table)(void*, void*, unsigned);
+    char* cell_vt;
+};
+static ViewFns g_vf;
+static int g_vf_looked = 0, g_vf_image = 0, g_vf_table = 0;
+static int g_view = 0, g_view_fresh = 0;                  /* what is open; nothing of it sent yet */
+static GcDot g_view_dot = {0, 0};
+static GChart g_chart;                                    /* all 0: gch_feed starts it */
+static long g_view_text_at = 0;
+static char g_view_line[64], g_view_text[2][48];
+static unsigned char g_view_png[GC_PNG_CAP], g_view_rows[2 * 4 * GC_SIZE];
+static void view_look() {
+    if (g_vf_looked) return;
+    void* self = dlopen(0, 2);
+    if (!self) return;
+    g_vf_looked = 1;
+    ViewFns& f = g_vf;
+    f.image = (void (*)(void*, const unsigned char*, unsigned))dlsym(self, "_ZN3bmw5ImageC1EPKhj");
+    f.stream_dtor = (ViewObj)dlsym(self, "_ZN3bmw12BufferStreamD1Ev");
+    f.string_dtor = (ViewObj)dlsym(self, "_ZN3bmw11BasicStringIcED1Ev");
+    f.send_image = (ViewSend)dlsym(self, "_ZN3bmw9PluginApp11updateModelEjRKNS_5ImageE");
+    f.send_table = (ViewSend)dlsym(self, "_ZN3bmw9PluginApp11updateModelEjRKNS_13DataTableBaseE");
+    f.make = (void* (*)(unsigned))dlsym(self, "_Znwj");
+    f.map = (void (*)(void*, int))dlsym(self, "_ZN3bmw3MapIjNS_7VariantEEC1Ei");
+    f.map_at = (void** (*)(void*, const unsigned*))dlsym(self, "_ZN3bmw3MapIjNS_7VariantEEixERKj");
+    f.map_clear = (ViewObj)dlsym(self, "_ZN3bmw3MapIjNS_7VariantEE9removeAllEv");
+    f.wide = (void (*)(void*, const unsigned short*))dlsym(self, "_ZN3bmw11BasicStringItEC1EPKt");
+    f.table = (void (*)(void*, void*, unsigned))dlsym(self, "_ZN3bmw13DataTableBaseC1EPNS_3MapIjNS_7VariantEEEj");
+    f.cell_vt = (char*)dlsym(self, "_ZTVN3bmw7Variant15ObjectContainerINS_11BasicStringItEEEE");
+    g_vf_image = f.image && f.stream_dtor && f.string_dtor && f.send_image;
+    g_vf_table = f.send_table && f.make && f.map && f.map_at && f.map_clear && f.wide && f.table && f.cell_vt;
+    clog_val("g-force views: pictures can be sent", g_vf_image);
+    clog_val("g-force views: tables can be sent", g_vf_table);
+}
+static void view_picture(unsigned model, int size, PngRowFn row) {
+    long t0 = mono_ms();
+    unsigned n = g_vf_image && g_app ? png_rgba(g_view_png, sizeof g_view_png, size, size, row, 0, g_view_rows) : 0;
+    if (!n) return;
+    long t1 = mono_ms();
+    unsigned long image[16];                              /* 32 bytes; the rest is margin */
+    for (int i = 0; i < 16; ++i) image[i] = 0;
+    g_vf.image(image, g_view_png, n);
+    g_vf.send_image(g_app, model, image);
+    g_vf.stream_dtor(image + 1);
+    g_vf.string_dtor(image);
+    long t2 = mono_ms();
+    if (!g_logs) return;
+    char b[112]; unsigned k = put_str(b, 0, "g-force view: picture "); k = put_int(b, k, (int)model); k = put_str(b, k, ", ");
+    k = put_int(b, k, (int)n); k = put_str(b, k, " bytes, made in "); k = put_int(b, k, (int)(t1 - t0));
+    k = put_str(b, k, " ms, sent in "); k = put_int(b, k, (int)(t2 - t1)); k = put_str(b, k, " ms"); b[k] = 0; clog(b);
+}
+static void view_chart() {
+    static unsigned long map[16];                         /* 24 bytes, made once */
+    static int made = 0;
+    if (!g_vf_table || !g_app) return;
+    long t0 = mono_ms();
+    if (!made) { g_vf.map(map, 10); made = 1; }
+    else g_vf.map_clear(map);
+    for (unsigned i = 0; i < GCH_N; ++i) {
+        char d[12]; unsigned short w[12]; unsigned n = put_int(d, 0, (int)gch_cell(&g_chart, (int)i)), k;
+        for (k = 0; k < n; ++k) w[k] = (unsigned char)d[k];
+        w[n] = 0;
+        void** cell = (void**)g_vf.make(8);
+        if (!cell) return;
+        cell[0] = g_vf.cell_vt + 8;
+        g_vf.wide(cell + 1, w);
+        *g_vf.map_at(map, &i) = cell;
+    }
+    unsigned long table[4] = {0, 0, 0, 0};                /* 8 bytes */
+    g_vf.table(table, map, 1);
+    g_vf.send_table(g_app, MODEL_VIEW_CHART, table);
+    if (g_view_fresh) clog_val("g-force view: chart sent, ms", (int)(mono_ms() - t0));
+}
+static void view_line(int model, const char* t) {
+    if (str_eq(t, g_view_line) || !g_host.ui) return;
+    copy_str(g_view_line, t, sizeof g_view_line);
+    g_host.ui(g_app, model, t);
+}
+/* Another of the pages opened: all of it is sent at the next tick. */
+static void view_open(int view) {
+    g_view = view; g_view_fresh = 1; g_view_text_at = 0;
+    g_view_line[0] = g_view_text[0][0] = g_view_text[1][0] = 0;
+    if (view >= VIEW_DOT) { view_look(); clog_val("g-force view opened (2 circle, 3 chart)", view); }
+}
+static void view_tick(long now, int lat, int lon, int have) {
+    int bar = gch_feed(&g_chart, now, lat, lon, have);    /* on every one of the pages: the chart opens with the seconds before it */
+    if (g_view < VIEW_DOT) return;
+    int text = !g_view_text_at || now - g_view_text_at >= TRAC_TEXT_MS;
+    char t[64];
+    if (text) g_view_text_at = now ? now : 1;
+    if (g_view == VIEW_CHART) {
+        if (bar || g_view_fresh) view_chart();
+        if (text) { gch_text(&g_chart, t, sizeof t); view_line(MODEL_VIEW_CHART_LINE, t); }
+        g_view_fresh = 0;
+        return;
+    }
+    GcDot d; gc_dot(&d, lat, lon);
+    if (g_view_fresh) { view_picture(MODEL_VIEW_CIRCLE, GC_SIZE, &gc_circle_row); view_picture(MODEL_VIEW_DOT, GC_DOT, &gc_dot_row); }
+    if (g_view_fresh || d.x != g_view_dot.x || d.y != g_view_dot.y) {
+        prop_num(VIEW_DOT_PICTURE, PROP_X, GC_X + GC_SIZE / 2 - GC_DOT / 2 + d.x);
+        prop_num(VIEW_DOT_PICTURE, PROP_Y, GC_Y + GC_SIZE / 2 - GC_DOT / 2 + d.y);
+    }
+    g_view_dot = d;
+    g_view_fresh = 0;
+    if (text) {
+        view_line(MODEL_VIEW_LINE, g_speed_text);
+        gf_text(t, 48, GF_SIDE, lat, have); line_send(MODEL_VIEW_DOT_TEXT, g_view_text[0], t);
+        gf_text(t, 48, GF_LONG, lon, have); line_send(MODEL_VIEW_DOT_TEXT + 1, g_view_text[1], t);
+    }
 }
 static void trac_tick(long now) {
     char* p = (char*)((void* (*)(int))kCarProxy1121A[CAR_PX_VEHICLE].get.at)(0);
@@ -4127,6 +4314,7 @@ static void trac_tick(long now) {
     perf_peak_feed(&g_peak, lat, lon, ac != 0);
     trac_send_bar(0, ac ? gf_bar(lat) : 50);
     trac_send_bar(1, ac ? gf_bar(lon) : 50);
+    view_tick(now, lat, lon, ac != 0);
     int pos_ok = 0, raw_ok = 0; short pos_spd = 0, raw_spd = 0; long pos_age = -1, raw_age = -1;
     if (g_gps_mtx_ready) pthread_mutex_lock(g_gps_mtx);
     if (g_pos_raw.captured) { pos_ok = g_pos_raw.valid; pos_spd = g_pos_raw.spd; pos_age = now - g_pos_raw.at_ms; }
@@ -4157,18 +4345,12 @@ static void trac_tick(long now) {
     n = put_int(b, n, lat); n = put_str(b, n, " lon "); n = put_int(b, n, lon);
     b[n] = 0; clog(b);
 }
-/* The top speed since the plugin started (performance.h), fed with each new speed the worker sees (any page); its line, in
- * the car's distance unit, at most once a second while the page is open, only when it changed. */
-enum { MODEL_TOP = 467, STATS_TEXT_MS = 1000 };
-static PerfTop g_top = {0, 0};
-static long g_stats_at = 0;                               /* the speed's capture time last fed */
-static long g_stats_text_at = 0;
-static char g_top_text[48];
-static volatile int g_stats_resend = 0;                   /* the page opened: send the line again */
-/* The page's 60-0 mph braking line (model 469, brake_test.h): fed with the same new fixes (any page), sent on change
- * while the page is open; a finished run logged. */
+/* The page's 60-0 mph braking row (brake_test.h) and the top speed (g_top, in speed_line's text): fed with each new speed
+ * the worker sees (any page); the row sent on change while the page is open; a finished run logged. */
 #include "brake_test.h"
-enum { MODEL_BRAKE = 469 };
+enum { MODEL_BRAKE = 469, PAGE_ROW_BRAKE = 507 };
+static long g_stats_at = 0;                               /* the speed's capture time last fed */
+static volatile int g_stats_resend = 0;                   /* the page opened: send the row again */
 static BrakeTest g_brake = {0, 0, 0, 0, 0, 0, -1, -1, -1};
 static char g_brake_text[48];
 /* The speed the timers and the top speed use: the wheels' (gforce.h, read by trac_tick while the page is open, fresh
@@ -4184,28 +4366,23 @@ static void stats_tick(long now) {
     speed_now(now, &valid, &spd, &at);
     if (!valid) { perf_top_feed(&g_top, 0, 0); bt_feed(&g_brake, now, 0, 0); }
     else if (at != g_stats_at) { g_stats_at = at; perf_top_feed(&g_top, spd, 1); bt_feed(&g_brake, at, spd, 1); }
-    if (g_stats_resend) { g_stats_resend = 0; g_top_text[0] = 0; g_stats_text_at = 0; g_brake_text[0] = 0; }
+    if (g_stats_resend) { g_stats_resend = 0; g_brake_text[0] = 0; }
     long bcm = bt_done(&g_brake);
     if (bcm >= 0 && g_logs) {
         char lb[48]; unsigned ln = put_str(lb, 0, "brake: 60-0 "); ln = bt_put_uint(lb, ln, sizeof lb, bt_m(bcm));
         ln = bt_put(lb, ln, sizeof lb, " m"); lb[ln] = 0; clog(lb);
     }
     if (!g_car_open || !g_host.ui) return;
-    int metric = !car_miles(&g_car_v);
-    char t[48];
-    bt_text(&g_brake, metric, t, sizeof t); line_send(MODEL_BRAKE, g_brake_text, t);
-    if (g_stats_text_at && now - g_stats_text_at < STATS_TEXT_MS) return;
-    g_stats_text_at = now ? now : 1;
-    perf_top_text(&g_top, metric, t, sizeof t); line_send(MODEL_TOP, g_top_text, t);
+    char t[48]; bt_text(&g_brake, !car_miles(&g_car_v), t, sizeof t); row_send(PAGE_ROW_BRAKE, MODEL_BRAKE, g_brake_text, t);
 }
-/* The page's 0-60 mph line (model 466, launch_timer.h): fed each new GPS fix while the page is open (a fix older
+/* The page's 0-60 mph row (launch_timer.h): fed each new GPS fix while the page is open (a fix older
  * than LAUNCH_STALE_MS counts as lost), sent on change; a finished run logged. */
 #include "launch_timer.h"
-enum { MODEL_LAUNCH = 466, LAUNCH_STALE_MS = 2000 };
+enum { MODEL_LAUNCH = 466, PAGE_ROW_LAUNCH = 505, LAUNCH_STALE_MS = 2000 };
 static LaunchTimer g_launch;
-/* The page's quarter-mile line (model 468, quarter_mile.h), fed the same way. */
+/* The page's quarter-mile row (quarter_mile.h), fed the same way. */
 #include "quarter_mile.h"
-enum { MODEL_QM = 468 };
+enum { MODEL_QM = 468, PAGE_ROW_QM = 506 };
 static QuarterMile g_qm;
 static long g_qm_fix = 0;
 static char g_qm_text[48];
@@ -4227,7 +4404,7 @@ static void launch_tick(long now) {
     if (ms >= 0 && g_logs) {
         char b[48]; unsigned n = put_str(b, 0, "launch: 0-60 "); n = lt_put_secs(b, n, sizeof b, ms); b[n] = 0; clog(b);
     }
-    char t[48]; lt_text(&g_launch, t, sizeof t); line_send(MODEL_LAUNCH, g_launch_text, t);
+    char t[48]; lt_text(&g_launch, t, sizeof t); row_send(PAGE_ROW_LAUNCH, MODEL_LAUNCH, g_launch_text, t);
 }
 static void qm_tick(long now) {
     if (!g_launch_init) launch_reset();
@@ -4241,7 +4418,7 @@ static void qm_tick(long now) {
         n = lt_put(b, n, sizeof b, " @ "); n = qm_put_uint(b, n, sizeof b, (unsigned long)g_qm.last_mph);
         n = lt_put(b, n, sizeof b, " mph"); b[n] = 0; clog(b);
     }
-    char t[48]; qm_text(&g_qm, t, sizeof t); line_send(MODEL_QM, g_qm_text, t);
+    char t[48]; qm_text(&g_qm, t, sizeof t); row_send(PAGE_ROW_QM, MODEL_QM, g_qm_text, t);
 }
 static void cardata_tick(long now) {
     if (g_car_open && g_car_ok) trac_tick(now);
@@ -4333,7 +4510,15 @@ static void car_set_open(int open) {
 /* The library is going (hmi_destroy). Nothing to give back: nothing is hooked. Not at a session's end: the page works
  * without one. */
 static void cardata_restore() { car_set_open(0); }
-/* The Performance page opened (1) or closed (0): the page's focus events, from CPPlugin (HMI thread). Opening:
+/* The page's lines and rows as if none had been sent: they all are at the next tick. */
+static void perf_resend() {
+    g_speed_text[0] = 0;
+    g_trac_bar[0] = g_trac_bar[1] = -1; g_trac_text[0][0] = g_trac_text[1][0] = g_peak_text[0] = 0; g_trac_text_at = 0;
+    g_launch_text[0] = g_qm_text[0] = 0; g_stats_resend = 1;
+    speed_line();
+}
+/* The Performance page, its circle or its chart opened (1..3) or closed (0): the page's focus events, from CPPlugin (HMI
+ * thread). Opening:
  * the checks (once), every line sent again, and the worker queuing auto_tick while the page stays open.
  * No CarPlay session is needed: the load that comes before (the page's focus loads this library as the Settings
  * buttons do) sets up both the worker and the executor, as cicplay_hmi_bind runs auto_runtime_init (g_auto_ready) and, on
@@ -4345,7 +4530,7 @@ static void hmi_on_car(void*, int open) {
         clog("car data: page closed");
         return;
     }
-    if (g_car_open) return;
+    if (g_car_open) { if (open != g_view) { perf_resend(); view_open(open); } return; }
     if (!g_car_installed) cardata_install(dlopen(0, 2));
     g_car_v.have[CAR_SPEED] = g_car_v.have[CAR_GEAR] = 0;   /* the unit stays: the kept top speed and best are shown in it */
     for (int r = 0; r < CAR_ALL; ++r) g_car_quiet[r] = 0;
@@ -4360,6 +4545,7 @@ static void hmi_on_car(void*, int open) {
     g_car_read = 0; g_car_opened = mono_ms();
     speed_line();
     if (!g_car_ok) { clog("car data: page opened, nothing read (car data ready=0)"); return; }
+    view_open(open);
     car_set_open(1);
     clog("car data: page opened");
     if (g_logs) {
@@ -4973,15 +5159,9 @@ static const char* const kFsName[FS_SLOTS] = {"layout", "free", "load", "alpha",
 struct FsState { int on; int looked; unsigned long* vt; long top2; unsigned long orig[2][FS_SLOTS];
                  unsigned long base[FS_SLOTS]; int calls[FS_SLOTS]; unsigned long bmp_vptr; void* hidden; int pic_logs; };
 static FsState g_fs;
-typedef void (*ParcelFromBool)(void*, bool);
-typedef void (*ParcelDtor)(void*);
-typedef void (*SetPropertyFn)(void*, unsigned, unsigned, const void*);
 typedef void (*PeerFn)(void*, void*, void*, void*);
 typedef int (*PeerSizeFn)(void*);
 typedef void (*BmpAlphaFn)(void*, unsigned);
-static ParcelFromBool g_fs_parcel;
-static ParcelDtor g_fs_parcel_dtor;
-static SetPropertyFn g_fs_set;
 static int fs_hooked() { return g_fs.vt != 0; }
 static void fs_pic_log(const char* what, void* self, int v) {
     if (g_fs.pic_logs >= 12) return;
@@ -5083,10 +5263,7 @@ static void fs_lookup() {
     g_fs.looked = 1;
     void* self = dlopen(0, 2);
     if (!self) return;
-    g_fs_parcel = (ParcelFromBool)dlsym(self, "_ZN3bmw6ParcelC1Eb");
-    g_fs_parcel_dtor = (ParcelDtor)dlsym(self, "_ZN3bmw6ParcelD1Ev");
-    g_fs_set = (SetPropertyFn)dlsym(self, "_ZN3bmw9PluginApp11setPropertyEjjRKNS_6ParcelE");
-    if (!g_fs_parcel || !g_fs_parcel_dtor || !g_fs_set) clog("popups.on: Parcel(bool), ~Parcel or setProperty not found");
+    if (!prop_ok()) clog("popups.on: no setProperty");
     unsigned long* tui = (unsigned long*)dlsym(self, "_ZTV24CPeerL6ToolTUIBackground");
     unsigned long* base = (unsigned long*)dlsym(self, "_ZTV21CPeerL6ToolBackground");
     unsigned long* bmp = (unsigned long*)dlsym(self, "_ZTV10CGfxBitmap");
@@ -5128,12 +5305,9 @@ static void fs_unhook() {
 }
 static void fs_request(int on) {
     if (!g_fs.looked) fs_lookup();
-    if (!g_app || !g_fs_parcel || !g_fs_parcel_dtor || !g_fs_set) return;
+    if (!g_app || !prop_ok()) return;
     if (on) g_fs.on = 1;
-    unsigned long parcel[16];   /* bmw::Parcel is 20 bytes */
-    g_fs_parcel(parcel, on != 0);
-    g_fs_set(g_app, FS_PAGE, TUI_PROP_FULLSCREEN, parcel);
-    g_fs_parcel_dtor(parcel);
+    prop_set(FS_PAGE, TUI_PROP_FULLSCREEN, on);
     g_fs.on = on;
     if (!on && g_fs.hidden) { fs_pictures_alpha(g_fs.hidden, 255); g_fs.hidden = 0; }
     clog_val("popups.on: TERMINALUI_FULLSCREEN asked for, value", on);

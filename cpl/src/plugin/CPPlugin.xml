@@ -199,36 +199,87 @@
   <pluginApp applicationType="VehicleInformation" applicationWeight="0" text="Performance">
     <actions>
       <raAction id="470" />
+      <hmiAction id="471" target="520" />
+      <hmiAction id="473" target="540" />
     </actions>
     <models>
       <raDataModel id="456" />
       <raDataModel id="457" />
-      <raGaugeModel id="462" min="0" max="100" value="50" increment="1" />
+      <raGaugeModel id="462" modelType="Balance" min="0" max="100" value="50" increment="1" />
       <raGaugeModel id="463" min="0" max="100" value="50" increment="1" />
       <raDataModel id="464" />
       <raDataModel id="465" />
       <raDataModel id="466" />
-      <raDataModel id="467" />
       <raDataModel id="468" />
       <raDataModel id="469" />
+      <!-- the g-force circle's and chart's -->
+      <raDataModel id="481" />
+      <raDataModel id="483" />
+      <raImageModel id="484" />
+      <raImageModel id="485" />
+      <raChartModel id="487" />
+      <raDataModel id="488" />
+      <raDataModel id="489" />
     </models>
     <hmiStates>
       <hmiState id="500" text="Performance">
         <components>
-          <button id="501" action="470" text="--" model="464" />
-          <gauge id="502" text="" model="462" action="470">
+          <gauge id="501" text="Sideways --" model="462" textModel="464" action="470">
             <properties><property id="2" value="false" /></properties>
           </gauge>
-          <button id="503" action="470" text="--" model="465" />
-          <gauge id="504" text="" model="463" action="470">
+          <gauge id="502" text="Brake / accel --" model="463" textModel="465" action="470">
             <properties><property id="2" value="false" /></properties>
           </gauge>
-          <button id="505" action="470" text="--" model="457" />
-          <button id="506" action="470" text="--" model="456" />
-          <button id="507" action="470" text="--" model="466" />
-          <button id="508" action="470" text="--" model="468" />
-          <button id="509" action="470" text="--" model="469" />
-          <button id="510" action="470" text="--" model="467" />
+          <button id="503" action="470" text="--" model="456" />
+          <button id="504" action="470" text="--" model="457" />
+          <!-- hidden (property 3) until libcicplay has a number for them -->
+          <button id="505" action="470" text="" model="466">
+            <properties><property id="3" value="false" /></properties>
+          </button>
+          <button id="506" action="470" text="" model="468">
+            <properties><property id="3" value="false" /></properties>
+          </button>
+          <button id="507" action="470" text="" model="469">
+            <properties><property id="3" value="false" /></properties>
+          </button>
+          <button id="508" action="471" text="G-force circle" />
+          <button id="510" action="473" text="Test: chart" />
+        </components>
+      </hmiState>
+      <!-- The g-force circle (gforce_circle.h) and, as a test, a chart (gforce_chart.h). Only the first row of each is laid
+           out by BMW's rules; properties 20 and 21 put the others at x and y below the title, 9 and 10 are width and
+           height. -->
+      <hmiState id="520" text="G-force circle">
+        <components>
+          <button id="521" action="470" text="--" model="481" />
+          <image id="522" model="484">
+            <properties>
+              <property id="20" value="10" /><property id="21" value="66" />
+              <property id="9" value="320" /><property id="10" value="320" />
+            </properties>
+          </image>
+          <!-- the dot: libcicplay moves it with properties 20 and 21 -->
+          <image id="523" model="485">
+            <properties>
+              <property id="20" value="157" /><property id="21" value="213" />
+              <property id="9" value="26" /><property id="10" value="26" />
+            </properties>
+          </image>
+          <label id="524" text="Sideways --" model="488">
+            <properties><property id="20" value="350" /><property id="21" value="150" /><property id="9" value="320" /></properties>
+          </label>
+          <label id="525" text="Brake / accel --" model="489">
+            <properties><property id="20" value="350" /><property id="21" value="210" /><property id="9" value="320" /></properties>
+          </label>
+        </components>
+      </hmiState>
+      <hmiState id="540" text="G-force, 80 seconds">
+        <components>
+          <button id="541" action="470" text="--" model="483" />
+          <!-- HmiMain needs all six axis values; it takes xAxisStep for the y axis too, and numbers the x axis every 20 -->
+          <chart id="542" model="487" xAxisMin="0" xAxisMax="80" yAxisMin="0" yAxisMax="60" xAxisStep="20" yAxisStep="10">
+            <properties><property id="20" value="0" /><property id="21" value="6" /></properties>
+          </chart>
         </components>
       </hmiState>
     </hmiStates>

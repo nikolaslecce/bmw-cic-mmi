@@ -172,13 +172,20 @@ If `CHmiApplicationManager` cannot be resolved at runtime, `menu` and any `cic_h
 **Performance**, in BMW's own **Vehicle Info** menu, shows the driving numbers while it is open (no phone or CarPlay
 session needed):
 
-- G-force: two bars, sideways and brake / accel, each under its value ("Sideways 0.12 g, right", "Braking 0.25 g").
-  The middle of a bar is 0 g and its ends 0.5 g; the bars move four times a second (`g-force:` lines in `plugin.log`)
+- G-force: two bars, sideways and brake / accel, each with its value on the same row ("Sideways 0.12 g", "Braking
+  0.25 g"). The middle of a bar is 0 g and its ends 0.5 g; the bars move four times a second (`g-force:` lines in
+  `plugin.log`)
+- Speed, gear and the top speed so far, once a second
 - Peak g, sideways and braking. A peak needs two readings in a row, so a single jolt does not count
-- Speed and gear, once a second
-- 0-60 mph and quarter-mile times, each with the best so far: "ready" after a full second stopped, and a run starts when
-  the car moves off with the page open
-- The 60-0 mph braking distance with the best so far (feet, or metres when the car shows km), and the top speed
+- The last 0-60 mph and quarter-mile times and the last 60-0 mph braking distance (feet, or metres when the car shows
+  km), each with the best so far. Each of these three rows is hidden until there is a number for it. A time needs a full
+  second stopped and then moving off with the page open
+
+The row **G-force circle** opens the same as a dot in a circle: the outer ring is 0.5 g, the inner one 0.25 g, and the dot
+is above the middle speeding up, below it braking and right of it in a left turn (`gforce_circle.h`, `png_out.h`).
+
+The last row, **Test: chart**, is a trial: a bar a second, the hardest g-force in that second in hundredths of g, for the
+last 80 seconds, in the CIC's own bar chart (`gforce_chart.h`).
 
 Peaks, best times and top speed are kept until the CIC restarts. The g-force and peaks are read only while the page is
 open. The timers, the top speed and the braking distance use the wheels' speed while the page is open; the top speed and

@@ -1,4 +1,4 @@
-/* The Performance page's (Vehicle Info) peak g, top speed, and speed and gear: pure logic and their lines, header-only.
+/* The Performance page's (Vehicle Info) peak g, and speed, gear and top speed: pure logic and their lines, header-only.
  * A new peak or top needs two readings in a row at or above it (the lower of the two counts), so one jolt or one bad
  * sample is ignored; a lost signal breaks the pair. Both are kept until the plugin restarts.
  * No HmiMain calls. Plain freestanding C for gcc 3.3.5 C++ (SH4) and host tests: no libc, no "/" or "%" (car_udiv).
@@ -19,19 +19,6 @@ static inline void perf_max2(int* max, int* prev, int v) {
 struct PerfTop { int cms, prev; };
 static inline void perf_top_feed(struct PerfTop* t, int cms, int valid) {
     perf_max2(&t->cms, &t->prev, valid && cms > 0 ? cms : 0);      /* reversing (negative) is no top */
-}
-/* "Top speed  87 mph" (km/h when metric), "Top speed  --" before there is one; its length. */
-static inline unsigned perf_top_text(const struct PerfTop* t, int metric, char* out, unsigned cap) {
-    struct CarOut o = {out, 0, cap};
-    unsigned long c = (unsigned long)t->cms;
-    if (!cap) return 0;
-    car_put(&o, "Top speed  ");
-    if (t->cms > 0) {
-        car_num(&o, metric ? car_udiv(c * 36UL + 500UL, 1000UL) : car_udiv(c * 2237UL + 50000UL, 100000UL));
-        car_put(&o, metric ? " km/h" : " mph");
-    } else car_none(&o);
-    out[o.n] = 0;
-    return o.n;
 }
 
 /* ---- peak g (gforce.h's units) ---- */
@@ -56,13 +43,15 @@ static inline unsigned perf_peak_text(const struct PerfPeak* p, char* out, unsig
     return n;
 }
 
-/* ---- speed and gear ---- */
-/* "34 mph · Gear 3" (km/h when the car gives no unit), "--" for a value it does not give; gear: the word; its length. */
-static inline unsigned perf_speed_text(const struct CarValues* v, const char* gear, char* out, unsigned cap) {
+/* ---- speed, gear and top speed ---- */
+/* "34 mph · Gear 3 · top 87 mph" (km/h when the car gives no unit), "--" for a value it does not give, no top before there
+ * is one; gear: the word; its length. */
+static inline unsigned perf_speed_text(const struct CarValues* v, const char* gear, const struct PerfTop* top, char* out,
+                                       unsigned cap) {
     struct CarOut o = {out, 0, cap};
+    int mi = car_miles(v);
     if (!cap) return 0;
     if (v->have[CAR_SPEED]) {
-        int mi = car_miles(v);
         car_num(&o, (unsigned long)(mi ? car_scale(v->v[CAR_SPEED], 15625, 251460) : car_rdiv(v->v[CAR_SPEED], 10)));
         car_put(&o, mi ? " mph" : " km/h");
     } else car_none(&o);
@@ -73,6 +62,12 @@ static inline unsigned perf_speed_text(const struct CarValues* v, const char* ge
     else if (g == CAR_GEAR_N) car_put(&o, "N");
     else if (g >= 1 && g <= 12) car_num(&o, (unsigned long)g);
     else car_none(&o);
+    if (top->cms > 0) {
+        unsigned long c = (unsigned long)top->cms;
+        car_put(&o, CAR_SEP "top ");
+        car_num(&o, mi ? car_udiv(c * 2237UL + 50000UL, 100000UL) : car_udiv(c * 36UL + 500UL, 1000UL));
+        car_put(&o, mi ? " mph" : " km/h");
+    }
     out[o.n] = 0;
     return o.n;
 }

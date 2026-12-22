@@ -47,7 +47,8 @@ static inline unsigned gf_put_g(char* b, unsigned n, unsigned cap, int units) {
     d[k] = 0;
     return gf_put(b, gf_put(b, n, cap, d), cap, " g");
 }
-/* "Sideways 0.12 g, right", "Braking 0.25 g", ... ("--" without a signal); always 0-terminated. */
+/* The text beside a bar, which shows the side: "Sideways 0.12 g", "Braking 0.25 g", ... ("--" without a signal); always
+ * 0-terminated. */
 static inline unsigned gf_text(char* b, unsigned cap, int kind, int units, int have) {
     unsigned n = 0;
     if (!cap) return 0;
@@ -56,10 +57,7 @@ static inline unsigned gf_text(char* b, unsigned cap, int kind, int units, int h
     if (kind == GF_LONG) n = gf_put(b, n, cap, !dir ? "Brake / accel " : units > 0 ? "Accelerating " : "Braking ");
     else n = gf_put(b, n, cap, "Sideways ");
     if (!have) n = gf_put(b, n, cap, "--");
-    else {
-        n = gf_put_g(b, n, cap, units);
-        if (kind == GF_SIDE && dir) n = gf_put(b, n, cap, units > 0 ? ", right" : ", left");
-    }
+    else n = gf_put_g(b, n, cap, units);
     b[n] = 0;
     return n;
 }
