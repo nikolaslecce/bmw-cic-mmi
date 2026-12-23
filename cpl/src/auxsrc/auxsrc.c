@@ -21,7 +21,9 @@
  * first change and at the end, not line by line (the disk is as busy as the SH4
  * then). */
 #include "auxsrc_core.h"
+#include "cpl_log_cfg.h"
 #include "cpl_paths.h"
+#include "../common/log_file.h"
 #include <devctl.h>
 #include <dirent.h>
 #include <errno.h>
@@ -38,6 +40,7 @@
 
 #define MAX_MAPS 2048
 #define AUXSRC_PRIO 11
+#define LOG_RUN 4096ul /* room for one run's lines in auxsrc.log */
 static FILE *g_log;
 static char g_log_buf[8192];
 static unsigned long now_ms(void) {
@@ -305,12 +308,25 @@ static int run(const char *what) {
   close(fd);
   return rc;
 }
+/* Its log, within its share of the limit (cpl_log_cfg.h). Turned over only here: a run is a few lines. */
+static void log_open(void) {
+  char t[16];
+  int n = 0, fd = open(CPL_LOGSIZE_TXT, O_RDONLY);
+  if (fd >= 0) {
+    n = (int)read(fd, t, sizeof t);
+    close(fd);
+  }
+  g_log = fopen(CPL_LOGDIR "/auxsrc.log", "a");
+  if (g_log && log_file_full(log_file_size(fileno(g_log)), LOG_RUN,
+                             cpl_log_max(cpl_log_mb_of(t, n < 0 ? 0 : n), CPL_LOG_AUXSRC)))
+    log_file_turn(fileno(g_log), CPL_LOGDIR "/auxsrc.log");
+}
 int main(int argc, char **argv) {
   int rc, prc;
   unsigned long t0 = now_ms();
   struct sched_param sp;
   if (access(CPL_LOGS_ON, 0) == 0)
-    g_log = fopen(CPL_LOGDIR "/auxsrc.log", "a");
+    log_open();
   if (g_log) {
     setvbuf(g_log, g_log_buf, _IOFBF, sizeof g_log_buf);
     fprintf(g_log, "=== auxsrc %s\n", argc > 1 ? argv[1] : "?");

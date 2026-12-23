@@ -103,6 +103,7 @@ Yes, one after the other without a reboot. See [`cpl/README.md`](cpl/README.md#a
 
 - Car, year, HmiMain build and DSP image (from `CICINFO.TXT`), and the release you installed.
 - Phone model and OS version, wired or wireless, and which adapter.
-- With `logs.on` in `CPLSET/`: `CICINFO.TXT`, `CPLINSTALL.TXT` and the `CPLOGS/` folder from the stick.
+- With `logs.on` in `CPLSET/` (and, if you can make it happen again, **Settings → Advanced → Log level: Debugging** set
+  before): `CICINFO.TXT`, `CPLINSTALL.TXT` and the `CPLOGS/` folder from the stick.
 
 Do not attach `fs0.img` or your `MFI/` files.

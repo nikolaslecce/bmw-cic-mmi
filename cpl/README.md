@@ -123,6 +123,8 @@ setting shows its value, and the line under the buttons says when a change appli
 | **Advanced** | **About**: version, HmiMain build, certificate, name on the iPhone, CIC language | reads them again | — | — |
 | | **Diagnostics**: CarPlay, picture, sound, call, auto-open, how the last session ended | reads them again | — | — |
 | | **Workarounds**: call audio fix, car data survey (checkboxes) | on / off | `nosvs.on`, `carsurvey.on` | next CIC start / Car data page |
+| | **Log level**: Info, Debugging | turns it over | `loglevel.txt` (`info` or `debug`) | at once |
+| | **Log size limit**: 1, 5, 10, 20 MB | the next size | `logsize.txt` (the number) | at once |
 | | **Buttons to defaults** | the second press within 8 s puts `buttons.txt` aside as `buttons.txt.bak` | `buttons.txt` | next Connect |
 
 A checkbox's tick needs HmiMain's `PluginApp::updateModel(unsigned, bool)`. On a build without it, the checkboxes say
@@ -134,9 +136,25 @@ menu" (the key stays as it is when no other action is left). An action set in `b
 file name, and the next press moves to the first action in the menu's list. Changing one key rewrites only that key's
 line, so comments and the other keys are kept.
 
-These pages write the stick's files too, so a stick install replaces them: `buttons.txt` and `drive.txt` when the stick
-has them, `maxfps.txt`, `nosvs.on` and `carsurvey.on` as the stick says (`switches.list`). To keep "Buttons to defaults",
+These pages write the stick's files too, so a stick install replaces them: `buttons.txt`, `drive.txt`, `loglevel.txt` and
+`logsize.txt` when the stick has them, `maxfps.txt`, `nosvs.on` and `carsurvey.on` as the stick says (`switches.list`). To keep "Buttons to defaults",
 take `buttons.txt` off the stick. To undo it, rename `buttons.txt.bak` back.
+
+### Logs
+
+Nothing is logged unless logging is on (`CPLSET/logs.on`, or **Logging** on the CarPlay page). Then:
+
+- **Info** (the default) logs what happens. The plugin's lines go through a buffer, so the CIC's screen never waits for the
+  hard disk.
+- **Debugging** adds the detailed lines and, from the next Connect, 2 s of the DSP's own messages every minute. Each
+  `plugin.log` line is on the disk before CarPlay goes on, so the last one before a crash is there. Use it to look for a
+  fault, then go back to Info.
+- **Log size limit** (5 MB by default) is for `cicplay.log`, `plugin.log`, `cicaalive.log` and `auxsrc.log` together. A full
+  log becomes `<name>.old` (the one before it is deleted) and a new one begins, so the newest lines are always there. A
+  smaller limit counts as soon as a log is written to again; for `cicaalive.log` from the next Connect. The small process and
+  system lists written after some errors (`slog_*.txt`, `pidin_*.txt`) are not counted.
+
+The next stick install moves all of them to `CPLOGS/` on the stick.
 
 ## Button remapping (`CPLSET/buttons.txt`)
 

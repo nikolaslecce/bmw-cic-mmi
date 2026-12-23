@@ -37,8 +37,7 @@
  * on the phone's network. The Siri button is CICPLAY_IN_BUTTON with
  * AIRPLAY_BUTTON_SIRI (airplay_button sends requestSiri down/up).
  *
- * Logging: only when CPL_LOGS_ON exists; then libcarplay's lines go to
- * CPL_LOGDIR/cicplay.log through cp_log_sink (never HmiMain's stderr). */
+ * Logging: cpl_log.h (only when CPL_LOGS_ON exists; never HmiMain's stderr). */
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
@@ -46,7 +45,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/uio.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -58,11 +56,11 @@
 #include "airplay/ap_mirror.h"
 #include "cp_log.h"
 #include "cp_mfi.h"
+#include "cpl_log.h"
 #include "cpl_messages.h"
 #include "cpl_paths.h"
 #include "../plugin/dark_mode.h"
 #include "dsp_hooks.h"
-#include "file_writer.h"
 #include "input_latency.h"
 #include "cpl_name.h"
 #include "cpl_oem_icon.h"
@@ -81,14 +79,14 @@
 #include "wireless/cp_wireless.h"
 #include "wireless/ap_mlme.h"
 
+#define TAG "cicplay"
+
 /* The session's handles (g_airplay, g_iap2, g_wireless, ...). Held while an input goes out to the phone, which takes
  * seconds once the link has died: never taken on the HMI thread or on the Wi-Fi receive thread. */
-#define TAG "cicplay"
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 /* What those two threads share with the session: g_status, g_result, g_request_ui and the start's look at g_busy. Held
  * for a few instructions only (no call that can wait, no log line); may be taken with g_lock held, never before it. */
 static pthread_mutex_t g_ui_lock = PTHREAD_MUTEX_INITIALIZER;
-
-static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static char g_status[128] = "not started";
 static char g_result[192] = "";
 static volatile int g_busy = 0;
@@ -204,69 +202,6 @@ static const char *car_name(void)
     static char name[CPL_NAME_MAX];
     cpl_name_read(CPL_NAME_TXT, CPL_NAME, name, sizeof(name));
     return name;
-}
-
-/* ---------------- logging ---------------- */
-/* Called with cp_log's lock held: the line only goes into the buffer of the log's writer thread
- * (file_writer.h), never to the disk from here, so periodic slow flash/HDD writes (tens to
- * hundreds of ms) cannot stall lwIP, audio, or other threads waiting on the log lock.
- * Lines that do not fit are counted, and the count is logged once there is room. */
-#define LOG_BUF (256u << 10)
-#define LOG_PRIO 10                    /* below the receive threads (11) */
-static struct cp_fw *g_log;
-static unsigned long g_log_lost;
-static volatile int g_log_check;       /* at each Connect: is cicplay.log still the file we write to? */
-static void sink_file(const char *line)
-{
-    struct iovec iov[2];
-    if (g_log_check) {
-        g_log_check = 0;
-        if (g_log && !cp_fw_is_file(g_log, CPL_LOGDIR "/cicplay.log")) {
-            cp_fw_close(g_log);          /* reopen if the log file was moved or removed between sessions */
-            g_log = NULL;
-        }
-    }
-    if (!g_log) {
-        int fd = open(CPL_LOGDIR "/cicplay.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
-        if (fd < 0)
-            return;
-        g_log = cp_fw_open(fd, LOG_BUF, LOG_PRIO);   /* stays open until the file is replaced */
-        if (!g_log) {
-            close(fd);
-            return;
-        }
-    }
-    if (g_log_lost) {
-        char t[80];
-        iov[0].iov_base = t;
-        iov[0].iov_len = (size_t)snprintf(t, sizeof(t), "(%lu log lines lost: the disk was too slow)\n", g_log_lost);
-        if (cp_fw_put(g_log, iov, 1) == 0)
-            g_log_lost = 0;
-    }
-    iov[0].iov_base = (void *)line;
-    iov[0].iov_len = strlen(line);
-    iov[1].iov_base = "\n";
-    iov[1].iov_len = 1;
-    if (cp_fw_put(g_log, iov, 2))
-        g_log_lost++;
-}
-static void sink_drop(const char *line) { (void)line; }
-
-/* Never stderr: libcarplay runs inside HmiMain. */
-static void log_setup(void)
-{
-    if (access(CPL_LOGS_ON, F_OK) == 0) {
-        mkdir(CPL_LOGDIR, 0755);
-        g_log_check = 1;
-        cp_log_sink = sink_file;
-        cp_log_threshold = CP_LOG_DEBUG;
-    } else {
-        /* Logs off: no line is formatted (cp_log returns at once) and the hot paths skip the
-         * statistics that only feed log lines (CP_LOG_ON). The plugin's status and page do
-         * not go through cp_log. The sink stays as a guard: never stderr. */
-        cp_log_sink = sink_drop;
-        cp_log_threshold = CP_LOG_OFF;
-    }
 }
 
 static void status(const char *s)
@@ -1526,7 +1461,7 @@ static void *worker(void *arg)
     sigaddset(&set, SIGPIPE);
     pthread_sigmask(SIG_BLOCK, &set, NULL);
 
-    log_setup();
+    cpl_log_setup();
     LOGI(TAG, "=== libcicplay " CPL_VERSION " ===");
     g_start_sent_ms = 0;
     g_phone_came = 0;
@@ -1640,10 +1575,10 @@ static void *worker(void *arg)
     }
     /* A hung USB (the cable's session ended that way) is put right by the wired open, never by the wireless one. */
     wireless = !cp_usb_qnx_dead() && !cp_usb_qnx_apple_present() && cp_rtl_qnx_probe(400);
-    pthread_mutex_lock(&g_ui_lock);
+    pthread_mutex_lock(&g_lock);
     g_wireless_mode = wireless;
     g_bt_peer[0] = '\0';
-    pthread_mutex_unlock(&g_ui_lock);
+    pthread_mutex_unlock(&g_lock);
     g_bt_drop_req = 0;
 
     ac.microphone = true;     /* FACBMIC voice 2 (voice_qnx.c) */
@@ -1683,9 +1618,9 @@ static void *worker(void *arg)
     };
     /* Before the receiver: its callbacks may open voice streams at once. */
     voice_start();
-    pthread_mutex_lock(&g_lock);
+    pthread_mutex_lock(&g_ui_lock);
     g_request_ui = 0;
-    pthread_mutex_unlock(&g_lock);
+    pthread_mutex_unlock(&g_ui_lock);
     g_call_mode = 0;
     g_telephony_open = 0;
     g_alert_open = 0;
@@ -1820,10 +1755,10 @@ static void *worker(void *arg)
         worker_wait(200);
         if (wireless && wireless_ctx) {
             struct cp_stream *bt_stream = NULL;
-            pthread_mutex_lock(&g_ui_lock);
+            pthread_mutex_lock(&g_lock);
             bt_stream = g_pending_bt_stream;
             g_pending_bt_stream = NULL;
-            pthread_mutex_unlock(&g_ui_lock);
+            pthread_mutex_unlock(&g_lock);
             if (bt_stream) {
                 pthread_mutex_lock(&g_lock);
                 struct iap2_client *old_iap2 = g_iap2;
@@ -1888,12 +1823,12 @@ static void *worker(void *arg)
             LOGE(TAG, "the iPhone did not connect to AirPlay within %d s of %s",
                  AIRPLAY_CONNECT_MS / 1000,
                  came ? "leaving it (no CarPlay start sent again)" : "the CarPlay start");
-            pthread_mutex_lock(&g_lock);
+            pthread_mutex_lock(&g_ui_lock);
             snprintf(g_result, sizeof(g_result), "%s",
                      came ? CPL_MSG_RESULT_LEFT_AIRPLAY
                      : wireless ? CPL_MSG_RESULT_NO_AIRPLAY_WL
                                 : CPL_MSG_RESULT_NO_AIRPLAY_USB);
-            pthread_mutex_unlock(&g_lock);
+            pthread_mutex_unlock(&g_ui_lock);
             status(CPL_MSG_IPHONE_NO_CONNECT);
             break;
         }
@@ -2239,7 +2174,7 @@ static void on_usb_restart(int up)
  * 0, or -1 if io-usb cannot be reached. */
 int cicplay_watch_start(void)
 {
-    log_setup();
+    cpl_log_setup();
     int rc_apple = cp_usb_qnx_watch_start(on_apple_arrived, NULL);
     int rc_rtl = cp_rtl_qnx_watch_start(on_apple_arrived, NULL);
     g_rtl_watch = rc_rtl == 0;

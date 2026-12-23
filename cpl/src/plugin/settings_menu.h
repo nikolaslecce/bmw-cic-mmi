@@ -10,13 +10,16 @@
  *       Frame rate (75)     10, 15, 20, 25, 30 fps                                   maxfps.txt
  *       Driver's side (76)  left-hand drive, right-hand drive                        drive.txt
  *     Advanced (77)       About, Diagnostics, Workarounds, Buttons to defaults (pressed twice)
+ *                         Log level: Info / Debugging                              loglevel.txt, a press turns it over
+ *                         Log size limit: 1, 5, 10, 20 MB (all logs together)      logsize.txt, a press takes the next
  *       About (78)          version, HmiMain build, certificate, name, CIC language  (lines; a press sends them again)
  *       Diagnostics (79)    CarPlay, picture, sound, call, auto-open, last end       (lines; a press reads them again)
  *       Workarounds (80)    nosvs.on, carsurvey.on (checkboxes)
  *
  * Every value is one of the files the stick's CPLSET/ also sets, read where it always was: buttons.txt, maxfps.txt and
  * drive.txt at each Connect, nosvs.on at the CIC's start, carsurvey.on when the Car data page opens. nav_outside also at
- * once, as the Settings page's "NAV opens CarPlay" does (cpl_hmi.cpp).
+ * once, as the Settings page's "NAV opens CarPlay" does (cpl_hmi.cpp). loglevel.txt and logsize.txt at once too
+ * (cpl_log.c), for cicaalive.log at the next Connect.
  *
  * Plain C for gcc 3.3.5 C++ (SH4) and host C tests: no HmiMain calls, no file I/O (cpl_hmi.cpp reads and writes the
  * files), no libc, no division, no struct copies. Every ID here is in CPPlugin.xml (the host test checks them). */
@@ -28,7 +31,7 @@
 #include "cpl_buttons.h"
 
 /* Every raAction of the menus is in this block, which CPPlugin.cpp registers whole (each to cicplay_hmi_menu). */
-enum { MENU_ACTION_FIRST = 800, MENU_ACTION_LAST = 843 };
+enum { MENU_ACTION_FIRST = 800, MENU_ACTION_LAST = 845 };
 /* The Settings page (30) itself, where the first three items are: its other buttons are not ours. */
 enum { MENU_SETTINGS_STATE = 30 };
 
@@ -63,6 +66,8 @@ enum MenuKind {
     MK_FPS,         /* maxfps.txt = arg */
     MK_DRIVE,       /* drive.txt = arg (0 left-hand drive, 1 right-hand drive) */
     MK_SWITCH,      /* switch file arg (MENU_SW_*): there or not (a checkbox) */
+    MK_LOG_LEVEL,   /* loglevel.txt: Info / Debugging */
+    MK_LOG_SIZE,    /* logsize.txt: 1, 5, 10, 20 MB */
     MK_RESET,       /* buttons.txt to the defaults (put aside): on the second press within MENU_RESET_MS */
     MK_ABOUT,       /* line arg (MA_*) of About; any of them sends them all again */
     MK_DIAG         /* line arg (MD_*) of Diagnostics; any of them reads them all again */
@@ -141,6 +146,8 @@ static const struct MenuItem kMenuItems[] = {
     {837, 943, 0, MP_ADVANCED, MK_OPEN, MP_DIAG, CPL_MSG_MENU_DIAG},
     {838, 944, 0, MP_ADVANCED, MK_OPEN, MP_SWITCHES, CPL_MSG_MENU_SWITCHES},
     {839, 945, 0, MP_ADVANCED, MK_RESET, 0, CPL_MSG_MENU_RESET},
+    {844, 961, 0, MP_ADVANCED, MK_LOG_LEVEL, 0, CPL_MSG_MENU_LOG_LEVEL},
+    {845, 962, 0, MP_ADVANCED, MK_LOG_SIZE, 0, CPL_MSG_MENU_LOG_SIZE},
     {840, 947, 0, MP_ABOUT, MK_ABOUT, MA_VERSION, CPL_MSG_INFO_VERSION},
     {840, 948, 0, MP_ABOUT, MK_ABOUT, MA_HMIMAIN, CPL_MSG_INFO_HMIMAIN},
     {840, 949, 0, MP_ABOUT, MK_ABOUT, MA_CERT, CPL_MSG_INFO_CERT},
@@ -264,6 +271,7 @@ struct MenuState {
     int ticks;                           /* 1: checkboxes show their tick (so their text says no on / off) */
     const char* on;
     const char* off;
+    int log_debug, log_mb;               /* the log level (1 Debugging) and the limit in MB (cpl_log_cfg.h) */
 };
 static unsigned menu_put(char* out, unsigned len, unsigned cap, const char* s) {
     while (*s && len + 1 < cap) out[len++] = *s++;
@@ -313,6 +321,12 @@ static unsigned menu_label(char* out, unsigned cap, const struct MenuItem* it, c
     case MK_DRIVE:
         n = tr(out, n, cap, it->en);
         return st->drive == it->arg ? tr(out, n, cap, CPL_MSG_MENU_CHOSEN) : n;
+    case MK_LOG_LEVEL:
+        n = tr(out, n, cap, it->en); n = menu_put(out, n, cap, ": ");
+        return tr(out, n, cap, st->log_debug ? CPL_MSG_LOG_DEBUG : CPL_MSG_LOG_INFO);
+    case MK_LOG_SIZE:
+        n = tr(out, n, cap, it->en); n = menu_put(out, n, cap, ": ");
+        return menu_put(out, menu_put_num(out, n, cap, st->log_mb), cap, CPL_MSG_MENU_MB_UNIT);
     case MK_RESET:
         return tr(out, n, cap, st->reset_armed ? CPL_MSG_MENU_RESET_AGAIN : it->en);
     default:   /* MK_ABOUT, MK_DIAG */

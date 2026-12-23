@@ -24,6 +24,7 @@
 #include <sys/stat.h>
 #include "aa_ring.h"
 #include "aap_paths.h"
+#include "../../common/log_file.h"
 #ifdef __QNXNTO__
 #include <sys/neutrino.h>      /* ClockId */
 #endif
@@ -229,6 +230,13 @@ static void cpu_report(uint64_t now)
     g_cpu.at_last = now; g_cpu.proc_last = p; g_cpu.turns = g_cpu.sleeps = 0;
 }
 
+/* logmax=N: KB cicaalive.log may have before it becomes cicaalive.log.old and a new one begins (log_file.h), 0 no limit. */
+static unsigned long g_logmax, g_logsz; static const char *g_logp; static int g_log_bol = 1;
+static void log_open(const char *path)
+{
+    g_logp = path; g_log = fopen(path, "a"); g_log_bol = 1;
+    if (g_log) g_logsz = log_file_size(fileno(g_log));
+}
 /* Log writer. Single consumer (g_lqw): the writer thread, or the main thread during shutdown. */
 static pthread_mutex_t g_lqw = PTHREAD_MUTEX_INITIALIZER;
 static volatile int g_lq_quit;
@@ -240,7 +248,11 @@ static void lg_drain(void)
         if (n > LGQ_SZ - o) n = LGQ_SZ - o;
         if (n > 16384u) n = 16384u;
         __asm__ __volatile__("" ::: "memory");
-        t0 = now_us(); k = write(fileno(g_log), g_lqb + o, n); t0 = now_us() - t0;
+        n = (uint32_t)log_file_piece(g_lqb + o, n, g_log_bol);
+        t0 = now_us();
+        if (g_log_bol && log_file_full(g_logsz, n, g_logmax)) { log_file_turn(fileno(g_log), g_logp); g_logsz = log_file_size(fileno(g_log)); }
+        k = write(fileno(g_log), g_lqb + o, n); t0 = now_us() - t0;
+        if (k > 0) { g_logsz += (unsigned long)k; g_log_bol = g_lqb[o + (uint32_t)k - 1] == '\n'; }
         if (t0 > g_lq.wr_max_us) g_lq.wr_max_us = (uint32_t)t0;
         g_lq.r = r + (k > 0 ? (uint32_t)k : n);   /* a failed write drops these bytes, as fflush did */
     }
@@ -1349,6 +1361,7 @@ static int opt_take(const char *a, int apply, const char **why)
     else if (sscanf(a, "rtprio=%u", &v) == 1 && (!v || (v >= 11 && v <= 20))) { if (apply) g_rtprio = (int)v; }
     else if (sscanf(a, "vpics=%u", &v) == 1 && (!v || (v >= 2 && v <= 32))) { if (apply) g_vpics_arg = v; }
     else if (sscanf(a, "vflow=%u", &v) == 1 && (!v || (v >= 300 && v <= 950))) { if (apply) g_vflow_arg = v; }
+    else if (sscanf(a, "logmax=%u", &v) == 1 && v <= 65536) { if (apply) g_logmax = (unsigned long)v << 10; }
     else if (!strcmp(a, "dbgburst=0")) { if (apply) g_burst_p = g_burst_d = 0; }
     else if (sscanf(a, "dbgburst=%u/%u", &v, &i) == 2 && v >= 10 && v <= 3600 && i >= 1 && i <= 30 && i < v) { if (apply) { g_burst_p = v; g_burst_d = i; } }
     else return OPT_REFUSED;   /* unknown or out of range, logged */
@@ -1359,10 +1372,10 @@ int main(int argc, char **argv)
 {
     const char *logp = argc > 2 && argv[2][0] ? argv[2] : 0; int rc;
     /* argv[3..]: "key=value" options in any order: vlead=N (0..2000), dbglvl=N, vlate=N,
-       rtprio=N, vflow=N, vpics=N, dbgburst=P/D. Retired (k_retired) and unknown options are logged below. */
+       rtprio=N, vflow=N, vpics=N, dbgburst=P/D, logmax=N. Retired (k_retired) and unknown options are logged below. */
     { int i; const char *why; for (i = 3; i < argc; i++) (void)opt_take(argv[i], 1, &why); }
     clock_gettime(CLOCK_MONOTONIC, &g_t0);
-    g_log = logp ? fopen(logp, "a") : 0;
+    if (logp) log_open(logp);
     signal(SIGPIPE, SIG_IGN);
     if (g_log) g_logfd = fileno(g_log);
     { struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_sigaction = on_fault; sa.sa_flags = SA_SIGINFO;

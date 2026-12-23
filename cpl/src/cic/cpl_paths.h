@@ -16,6 +16,10 @@
   "/mnt/hbdebug/cpl" /* HDD: binaries + MFi identity (installer) */
 #define CPL_LOGS_ON CPL_DIR "/logs.on" /* exists = logging enabled */
 #define CPL_LOGDIR CPL_DIR "/logs" /* log files (only when enabled) */
+/* How much is logged ("info" or "debug") and how large all logs together may get ("1", "5", "10" or "20" MB): Settings,
+ * Advanced, or the stick (CPLSET/). Missing: Info, 5 MB (cpl_log_cfg.h). */
+#define CPL_LOGLEVEL_TXT CPL_DIR "/loglevel.txt"
+#define CPL_LOGSIZE_TXT CPL_DIR "/logsize.txt"
 #define CPL_LIB CPL_DIR "/libcicplay.so"
 #define CPL_MFI_DIR CPL_DIR "/mfi" /* certificate.p7b + identity.pk8 */
 #define CPL_ICONS_DIR                                                          \
@@ -53,8 +57,8 @@
 /* DSP debug level passed to cicaalive ("dbglvl=N") after its clock phase. With
  * the DSP clock block cicaalive takes the clock from the block and
  * keeps this level while the block drives the clock; without the block it
- * raises it to at least 80 (the ref lines then keep the clock). With logs.on,
- * CPPlugin also passes dbgburst=60/2 for periodic 2 s level-80 checks. */
+ * raises it to at least 80 (the ref lines then keep the clock). While logging
+ * at Debugging, dbgburst=60/2 is passed too: 2 s level-80 checks. */
 #define CPL_DBGLVL 10
 /* cicaalive's CarPlay pacing, passed to it at each start.
  *  - CPL_VFLOW_KB: KB of video sent to the DSP and not yet decoded (or shown,

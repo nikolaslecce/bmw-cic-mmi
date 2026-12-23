@@ -122,7 +122,7 @@ enum {
     /* the Car data page's g-force bars (components 46 sideways, 47 brake / accel): their values 462/463 (0..100, sent
        by libcicplay as digits, out as numbers); their texts 464/465 (the rows 57/58 above them) */
     MODEL_TRAC_FIRST = 462,
-    ACTION_MENU_FIRST = 800, ACTION_MENU_LAST = 843,   /* the settings menus' buttons: settings_menu.h MENU_ACTION_* */
+    ACTION_MENU_FIRST = 800, ACTION_MENU_LAST = 845,   /* the settings menus' buttons: settings_menu.h MENU_ACTION_* */
     MODEL_STATUS = 382,
     MODEL_SCREEN = 386,
     MODEL_BTN_FIRST = 440,   /* 440..443: button labels, in CPL_W_BTN_* order */
@@ -176,8 +176,13 @@ static int sh_touch(const char* p, int sync) {
 #else
 static volatile int sh_logs = 0;
 #endif
+typedef void (*LogLineFn)(const char*);
+static LogLineFn sh_log_line = 0;       /* libcicplay's cicplay_log_line (optional export) */
+/* With libcicplay loaded its lines go the way libcicplay's own do (cpl_log.h); the few before that, straight to the
+ * file. */
 static int sh_clog(const char* s) {
     if (!sh_logs) return 1;
+    if (sh_log_line) { sh_log_line(s); return 1; }
     int f = open(CPL_LOGDIR "/plugin.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
     if (f < 0) return 1;
     char t[24]; unsigned k = sh_put_int(t, 0, (int)sh_mono_ms()); t[k++] = ' '; write(f, t, k);
@@ -392,7 +397,7 @@ static int load_hmi(void* app) {
         const cpl_hmi_ops* ops = cicplay_hmi_bind(&host);
         if (ops && ops->version == CPL_HMI_API_VERSION) {
             sh_hmi_lang = &cicplay_hmi_lang; sh_hmi_status = &cicplay_hmi_status; sh_hmi_setting = &cicplay_hmi_setting;
-            sh_hmi_menu = &cicplay_hmi_menu;
+            sh_hmi_menu = &cicplay_hmi_menu; sh_log_line = &cicplay_log_line;
             sh_hmi = ops; ok = 1;
         }
 #else
@@ -408,6 +413,7 @@ static int load_hmi(void* app) {
                     sh_hmi_status = (HmiStatusFn)dlsym(h, "cicplay_hmi_status");
                     sh_hmi_setting = (HmiSettingFn)dlsym(h, "cicplay_hmi_setting");
                     sh_hmi_menu = (HmiSettingFn)dlsym(h, "cicplay_hmi_menu");
+                    sh_log_line = (LogLineFn)dlsym(h, "cicplay_log_line");
                     sh_hmi = ops; ok = 1;   /* last: onLanguage uses them as soon as it is set */
                 }
                 else { sh_clog("install: libcicplay's cicplay_hmi_bind missing or another API version"); sh_status(app, CPL_MSG_LIB_INCOMPATIBLE); }

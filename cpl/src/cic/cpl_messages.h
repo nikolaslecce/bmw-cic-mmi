@@ -97,6 +97,11 @@
 #define CPL_MSG_MENU_ABOUT "About"
 #define CPL_MSG_MENU_DIAG "Diagnostics"
 #define CPL_MSG_MENU_SWITCHES "Workarounds"
+#define CPL_MSG_MENU_LOG_LEVEL "Log level"
+#define CPL_MSG_LOG_INFO "Info"
+#define CPL_MSG_LOG_DEBUG "Debugging"
+#define CPL_MSG_MENU_LOG_SIZE "Log size limit"
+#define CPL_MSG_MENU_MB_UNIT " MB"
 #define CPL_MSG_MENU_RESET "Buttons to defaults"
 #define CPL_MSG_MENU_RESET_AGAIN "Press again to reset"
 /* the steering wheel's buttons (the iDrive keys are named as on the keys: MENU, OPTION, ...) */

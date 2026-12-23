@@ -1,6 +1,6 @@
 <?xml version='1.0' encoding='utf-8'?>
-<!-- IDs must match CPPlugin.cpp; the settings menus' (states 70..80, components 100..160, actions 800..860,
-     events 870..880, models 900..960) settings_menu.h. Checkboxes: model is the tick (a raBoolModel,
+<!-- IDs must match CPPlugin.cpp; the settings menus' (states 70..80, components 100..162, actions 800..860,
+     events 870..880, models 900..962) settings_menu.h. Checkboxes: model is the tick (a raBoolModel,
      970..989, cpl_hmi_api.h CPL_MODEL_TICK_*), textModel the text. -->
 <pluginApps>
   <pluginApp applicationType="Multimedia" applicationWeight="0" text="Apple CarPlay">
@@ -31,7 +31,7 @@
       <raAction id="816"/><raAction id="817"/><raAction id="818"/><raAction id="819"/><raAction id="820"/><raAction id="821"/><raAction id="822"/><raAction id="823"/>
       <raAction id="824"/><raAction id="825"/><raAction id="826"/><raAction id="827"/><raAction id="828"/><raAction id="829"/><raAction id="830"/><raAction id="831"/>
       <raAction id="832"/><raAction id="833"/><raAction id="834"/><raAction id="835"/><raAction id="836"/><raAction id="837"/><raAction id="838"/><raAction id="839"/>
-      <raAction id="840"/><raAction id="841"/><raAction id="842"/><raAction id="843"/>
+      <raAction id="840"/><raAction id="841"/><raAction id="842"/><raAction id="843"/><raAction id="844"/><raAction id="845"/>
       <hmiAction id="850" target="70"/><hmiAction id="851" target="71"/><hmiAction id="852" target="72"/><hmiAction id="853" target="73"/>
       <hmiAction id="854" target="74"/><hmiAction id="855" target="75"/><hmiAction id="856" target="76"/><hmiAction id="857" target="77"/>
       <hmiAction id="858" target="78"/><hmiAction id="859" target="79"/><hmiAction id="860" target="80"/>
@@ -66,7 +66,7 @@
       <raDataModel id="932"/><raDataModel id="933"/><raDataModel id="934"/><raDataModel id="935"/><raDataModel id="936"/><raDataModel id="937"/><raDataModel id="938"/><raDataModel id="939"/>
       <raDataModel id="940"/><raDataModel id="941"/><raDataModel id="942"/><raDataModel id="943"/><raDataModel id="944"/><raDataModel id="945"/><raDataModel id="946"/><raDataModel id="947"/>
       <raDataModel id="948"/><raDataModel id="949"/><raDataModel id="950"/><raDataModel id="951"/><raDataModel id="952"/><raDataModel id="953"/><raDataModel id="954"/><raDataModel id="955"/>
-      <raDataModel id="956"/><raDataModel id="957"/><raDataModel id="958"/><raDataModel id="959"/><raDataModel id="960"/>
+      <raDataModel id="956"/><raDataModel id="957"/><raDataModel id="958"/><raDataModel id="959"/><raDataModel id="960"/><raDataModel id="961"/><raDataModel id="962"/>
       <raBoolModel id="970"/><raBoolModel id="971"/><raBoolModel id="972"/><raBoolModel id="973"/><raBoolModel id="974"/><raBoolModel id="975"/>
       <raGaugeModel id="480" modelType="Progress" min="0" max="100" value="0" increment="1" />
       <raGaugeModel id="462" min="0" max="100" value="50" increment="1" />
@@ -200,6 +200,8 @@
         <button id="142" action="836" text="" model="942"/>
         <button id="143" action="837" text="" model="943"/>
         <button id="144" action="838" text="" model="944"/>
+        <button id="161" action="844" text="" model="961"/>
+        <button id="162" action="845" text="" model="962"/>
         <button id="145" action="839" text="" model="945"/>
         <label id="146" text="" model="946"/>
       </components></hmiState>

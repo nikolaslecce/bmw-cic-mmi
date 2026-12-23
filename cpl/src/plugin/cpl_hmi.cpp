@@ -11,6 +11,8 @@
 #include "cpl_messages.h"
 #include "cpl_i18n.h"
 #include "cpl_meta_hmi.h"
+#include "cpl_log.h"
+#include "cpl_log_cfg.h"
 #ifndef CPL_HMI_HOST_TEST
 #include "cpl_paths.h"
 #include "cpl_hmi_api.h"
@@ -205,15 +207,7 @@ static const char* snap(const char* src, char* buf, unsigned int cap) {
 static volatile int g_logs = 0;
 static int clog(const char* s) {
     if (!g_logs) return 1;
-    int f = open(CPL_LOGDIR "/plugin.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
-    if (f < 0) return 1;
-    /* monotonic ms first so display steps can be lined up with cicaalive's log,
-       which counts from its spawn (logged here as "cicaalive pid") */
-    char t[24]; unsigned k = put_int(t, 0, (int)mono_ms()); t[k++] = ' ';
-    if (write(f, t, k) < 0) { close(f); return 1; }
-    unsigned n = 0; while (s[n]) ++n;
-    if (write(f, s, n) >= 0) { (void)!write(f, "\n", 1); }
-    close(f);
+    cicplay_log_line(s);
     return 1;
 }
 static void clog_val(const char* tag, int value) {
@@ -985,11 +979,13 @@ static int live_spawn() {
     int lead = CPL_VLEAD_MS;
     char vlead[20]; { unsigned n = put_str(vlead, 0, "vlead="); n = put_int(vlead, n, lead); vlead[n] = 0; }
     /* DSP debug level CPL_DBGLVL (10): the clock comes from the mailbox page's clock block, and cicaalive raises the
-     * level to >= 80 if the block drops out. With logs enabled, level 10 stays the baseline with 2 s bursts at level
-     * 80 every 60 s (dbgburst=60/2) to sample VBUF, ref lines, and DSP CPU without flooding cicaalive.log. */
+     * level to >= 80 if the block drops out. While logging at Debugging, level 10 stays the baseline with 2 s bursts at
+     * level 80 every 60 s (dbgburst=60/2) to sample VBUF, ref lines, and DSP CPU without flooding cicaalive.log. */
     int dbg = CPL_DBGLVL;
     char dbg_arg[20]; { unsigned n = put_str(dbg_arg, 0, "dbglvl="); n = put_int(dbg_arg, n, dbg); dbg_arg[n] = 0; }
-    const char* burst_arg = g_logs ? "dbgburst=60/2" : "dbgburst=0";
+    int burst = g_logs && cpl_log_debugging();
+    const char* burst_arg = burst ? "dbgburst=60/2" : "dbgburst=0";
+    char logmax_arg[20]; { unsigned n = put_str(logmax_arg, 0, "logmax="); n = put_int(logmax_arg, n, (int)(cpl_log_limit(CPL_LOG_LIVE) >> 10)); logmax_arg[n] = 0; }
     /* DSP video flow control (cpl_paths.h): a picture counts as done once the DSP decoded it (the RGB block's decoded
      * count) or once shown, whichever comes first. At most CPL_VFLOW_KB KB and CPL_VPICS pictures are with the DSP and
      * not yet done; cicaalive's main loop and libdspipc's threads run at priority CPL_RTPRIO. */
@@ -1009,11 +1005,11 @@ static int live_spawn() {
      * dbglvl=N sets the level after the clock phase (CPL_DBGLVL); kept while the clock block drives, else at
      * least 80 (avSync's "Vid Early"/"Vid Late" lines carry ref=). */
     clog_val("cicaalive dbglvl (DSP level after the clock phase)", dbg);
-    clog_val("cicaalive level-80 bursts, 2 s in every 60 s (logs on)", g_logs);
+    clog_val("cicaalive level-80 bursts, 2 s in every 60 s (Debugging)", burst);
     /* Do not pass vlate: stamping pictures late causes avSync to answer "Vid Late" with "Skip N frames" and freeze
      * display output after the initial PTS-0 pictures. */
     g_dsp_pid = spawnl(P_NOWAIT, CPL_LIVE, CPL_LIVE, "live", g_logs ? CPL_LOGDIR "/cicaalive.log" : "", vlead,
-                       dbg_arg, vflow_arg, vpics_arg, rtprio_arg, burst_arg, (char*)0);
+                       dbg_arg, vflow_arg, vpics_arg, rtprio_arg, burst_arg, logmax_arg, (char*)0);
     clog_val("cicaalive pid", g_dsp_pid);
     if (g_dsp_pid <= 0) { g_dsp_pid = 0; return 0; }
     return 1;
@@ -6502,6 +6498,8 @@ static void menu_state(MenuState* st, CplButtonConfig* cfg, int page, char* on, 
     st->fps = disp ? menu_file_number(CPL_FPS_TXT, &menu_fps_of) : CPL_FPS;
     st->drive = disp ? menu_file_number(CPL_DRIVE_TXT, &menu_drive_of) : 0;
     for (int i = 0; i < MENU_SW_COUNT; ++i) st->sw[i] = page == MP_SWITCHES && file_exists(kMenuSwitchFile[i]);
+    st->log_debug = page == MP_ADVANCED && menu_file_number(CPL_LOGLEVEL_TXT, &cpl_log_debug_of);
+    st->log_mb = page == MP_ADVANCED ? menu_file_number(CPL_LOGSIZE_TXT, &cpl_log_mb_of) : CPL_LOG_MB;
     st->reset_armed = menu_reset_shown(&g_menu_reset, mono_ms());
     st->ticks = ticks_ok();
     on[cpl_word_put(on, 0, cap, CPL_W_ON, g_lang)] = 0;
@@ -6599,12 +6597,30 @@ static int menu_press_flag(int kind) {
                                   : buttons_file_set("call_list", cfg.call_list ? "off" : "on");
     return ok ? MN_PAGE : MN_NOT_SAVED;
 }
-/* maxfps.txt or drive.txt: the number v. */
+/* maxfps.txt, drive.txt or logsize.txt: the number v. */
 static int menu_press_number(const char* path, const char* tmp, int v, const char* what) {
     char t[8]; int n = menu_number_text(t, v);
     if (!file_replace(path, tmp, t, (unsigned)n)) { clog(what); clog("settings: ^ could not be written, unchanged"); return MN_NOT_SAVED; }
     clog_val(what, v);
     return MN_PAGE;
+}
+/* loglevel.txt: Info <-> Debugging. */
+static int menu_press_log_level() {
+    int debug = !menu_file_number(CPL_LOGLEVEL_TXT, &cpl_log_debug_of);
+    if (!file_replace(CPL_LOGLEVEL_TXT, CPL_LOGLEVEL_TXT ".new", debug ? "debug\n" : "info\n", debug ? 6 : 5)) {
+        clog("settings: " CPL_LOGLEVEL_TXT " could not be written, unchanged");
+        return MN_NOT_SAVED;
+    }
+    cpl_log_settings();
+    clog_val("settings: log level (loglevel.txt, 0 Info 1 Debugging)", debug);
+    return MN_PAGE;
+}
+static int menu_press_log_size() {
+    int note = menu_press_number(CPL_LOGSIZE_TXT, CPL_LOGSIZE_TXT ".new",
+                                 cpl_log_mb_next(menu_file_number(CPL_LOGSIZE_TXT, &cpl_log_mb_of)),
+                                 "settings: log size limit, MB (logsize.txt)");
+    cpl_log_settings();
+    return note;
 }
 static int menu_press_switch(int which) {
     const char* f = kMenuSwitchFile[which];
@@ -6644,6 +6660,8 @@ static void menu_press(void* app, const MenuItem* it) {
         note = menu_press_number(CPL_DRIVE_TXT, CPL_DRIVE_TXT ".new", it->arg, "settings: driver's side (drive.txt, 0 LHD 1 RHD)");
         break;
     case MK_SWITCH: note = menu_press_switch(it->arg); break;
+    case MK_LOG_LEVEL: note = menu_press_log_level(); break;
+    case MK_LOG_SIZE: note = menu_press_log_size(); break;
     case MK_RESET: note = menu_press_reset(); break;
     default: break;   /* MK_ABOUT, MK_DIAG: sent again below */
     }
@@ -6769,6 +6787,7 @@ extern "C" const cpl_hmi_ops* cicplay_hmi_bind(const cpl_hmi_host* host) {
     g_host = *host;
     g_app = host->app;
     g_hmi_tid = host->hmi_tid;
+    cpl_log_settings();
     g_logs = host->logs_on;
     if (!g_gps_mtx_ready) g_gps_mtx_ready = (pthread_mutex_init(g_gps_mtx, 0) == 0);
     if (!g_ui_mtx_ready) g_ui_mtx_ready = (pthread_mutex_init(g_ui_mtx, 0) == 0);
