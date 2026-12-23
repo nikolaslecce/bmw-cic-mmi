@@ -797,7 +797,7 @@ static void hsct_log(const char* why) {
     if (!g_logs || !g_hsct_on || !g_iba_cm) return;
     void* prop = iba_cm(0x890);
     typedef int (*Valid)(void*);
-    char b[200]; unsigned n = put_str(b, 0, "HSCT ");
+    char b[280]; unsigned n = put_str(b, 0, "HSCT ");   /* the table under 190 (the loop stops at 170), then the reason */
     if (!((Valid)iba_a(0x08d1ae64UL))(prop)) n = put_str(b, n, "(not valid)");
     else {
         unsigned count = *((unsigned char*)prop + 116);
@@ -815,7 +815,7 @@ static void hsct_log(const char* why) {
     b[n] = 0;
     if (str_eq(b, g_hsct_last)) return;
     copy_str(g_hsct_last, b, sizeof g_hsct_last);
-    n = put_str(b, n, " ("); n = put_str(b, n, why); n = put_str(b, n, ")"); b[n] = 0;
+    n = put_cap(b, n, sizeof b, " ("); n = put_cap(b, n, sizeof b, why); n = put_cap(b, n, sizeof b, ")"); b[n] = 0;
     clog(b);
 }
 
@@ -1387,14 +1387,24 @@ static void menu_restore() {
     g_menu_reasserts = 0; g_menu_last = 0;
 }
 /* The CIC's system log (dev-videoctrl: "vcap disabled", "standard changed", ...) into the
- * log folder, which the stick collects. One unreaped ksh per call (at stop only). */
+ * log folder, which the stick collects. HMI thread, at a stop: its ksh is not waited for there, the ticks look for its
+ * end (slog_reap), else each stop would leave a zombie. */
+static int g_slog_pid = 0;
+static void slog_reap() {
+    int st = 0;
+    if (g_slog_pid && waitpid(g_slog_pid, &st, WNOHANG) != 0) g_slog_pid = 0;   /* ended, or not ours any more */
+}
 static void slog_dump(const char* tag) {
     if (!g_logs) return;
+    slog_reap();
+    if (g_slog_pid) { clog_val("sloginfo: the one before still runs, none started; pid", g_slog_pid); return; }
     struct timespec t; clock_gettime(0 /* CLOCK_REALTIME */, &t);
     clog_val("realtime s (sloginfo clock)", (int)t.tv_sec);
     char cmd[160]; unsigned n = put_str(cmd, 0, "sloginfo > " CPL_LOGDIR "/slog_");
     n = put_str(cmd, n, tag); n = put_str(cmd, n, ".txt 2>&1"); cmd[n] = 0;
-    clog_val("sloginfo pid", spawnl(P_NOWAIT, "/bin/ksh", "ksh", "-c", cmd, (char*)0));
+    int pid = spawnl(P_NOWAIT, "/bin/ksh", "ksh", "-c", cmd, (char*)0);
+    clog_val("sloginfo pid", pid);
+    g_slog_pid = pid > 0 ? pid : 0;
 }
 /* ======================= native 1280x480 route (L1) ======================= */
 /* The only way to the screen.
@@ -2482,6 +2492,7 @@ static void auto_tick(void* app) {
     if (jobs & JOB_SRC_APP) src_app_job();
     if (jobs & JOB_SRC_BACK) src_back_job();
     if ((jobs & JOB_CALL_OPEN) && !g_live_disp) cp_page_open();
+    slog_reap();
     NativeBackend b(app); long now = mono_ms();
     /* The worker gave up waiting for this job, but it runs now: perform a normal close (hide, reap, release) with a
        worker again so cicaalive and audio are not left held. */
@@ -2760,43 +2771,48 @@ static void ao_done(int shown) {
  * CarPlay's own dspload and image in /mnt/hbdebug/cpl: "linked" only checks, "on" links and reboots
  * the DSP, so "on" is never run while a cicaalive that is not ours drives the DSP. */
 static int g_dsp_stale = 0;        /* the link is there but the DSP's reboot failed: it runs BMW's image, whatever "linked" says */
-static int g_dspload_pid = 0;      /* a dspload that had not ended in 20 s: waited for, never a second one beside it */
-/* dspload on / off, up to 20 s: its wait status, -1 not started or not ended. */
-static int dspload_wait() {
+static int g_dspload_pid = 0;      /* a dspload that had not ended in its time: waited for, never a second one beside it */
+static int g_dspload_links = 0;    /* that one is an "on" or "off": its status says whether the DSP runs our image */
+enum { DSPLOAD_MS = 20000, DSPLOAD_REL_MS = 2000 };
+/* g_dspload_pid, up to ms: its wait status, -1 not ended (g_dspload_pid stays) or unknown. */
+static int dspload_wait(int ms) {
     int st = -1;
-    for (int i = 0; i < 80; ++i) {
+    for (int left = ms; ; left -= 50) {
         int r = waitpid(g_dspload_pid, &st, WNOHANG);
         if (r == g_dspload_pid || r < 0) { g_dspload_pid = 0; return r < 0 ? -1 : st; }
-        struct timespec t = {0, 250000000}; nanosleep(&t, 0);
+        if (left <= 0) return -1;
+        struct timespec t = {0, 50000000}; nanosleep(&t, 0);
     }
-    return -1;
 }
-static int dspload_run(const char* mode) {
+static int dspload_run(const char* mode, int links, int ms) {
     int pid = spawnl(P_NOWAIT, CPL_DSPLOAD, CPL_DSPLOAD, mode, CPL_DSP_IMG, (char*)0);
     if (pid <= 0) { clog("DSP patch: spawn failed"); return -1; }
-    g_dspload_pid = pid;
-    return dspload_wait();
+    g_dspload_pid = pid; g_dspload_links = links;
+    return dspload_wait(ms);
+}
+/* 1 when no dspload started before runs any more; one that does is waited for, up to ms. */
+static int dspload_free(int ms) {
+    if (!g_dspload_pid) return 1;
+    clog("DSP patch: the dspload started before is waited for");
+    int st = dspload_wait(ms);
+    if (g_dspload_pid) { clog("DSP patch: it still runs, none is started beside it"); return 0; }
+    if (g_dspload_links) g_dsp_stale = st != 0;
+    return 1;
 }
 static int dsp_patch_ensure() {
     if (!file_exists(CPL_DSPLOAD)) { clog("dspload missing (run the installer)"); return 0; }
-    if (g_dspload_pid) {
-        clog("DSP patch: the dspload started before is waited for");
-        int st = dspload_wait();
-        if (g_dspload_pid) { clog("DSP patch: it still runs, none is started beside it"); return 0; }
-        g_dsp_stale = st != 0;
-    }
-    int pid = spawnl(P_NOWAIT, CPL_DSPLOAD, CPL_DSPLOAD, "linked", CPL_DSP_IMG, (char*)0);
-    int st = -1;
-    if (pid > 0) { for (int i = 0; i < 40 && waitpid(pid, &st, WNOHANG) != pid; ++i) { struct timespec t = {0, 50000000}; nanosleep(&t, 0); } }
-    if (pid > 0 && st == 0 && !g_dsp_stale) { clog("DSP patch already linked"); return 1; }
+    if (!dspload_free(DSPLOAD_MS)) return 0;
+    int st = dspload_run("linked", 0, DSPLOAD_MS);
+    if (g_dspload_pid) { clog("DSP patch: the check of the link did not end in 20 s"); return 0; }
+    if (st == 0 && !g_dsp_stale) { clog("DSP patch already linked"); return 1; }
     if (!file_exists(CPL_DSP_IMG)) { clog("DSP image missing (run the installer)"); return 0; }
     int other = foreign_live();
     if (other) { clog_val("DSP patch not linked: a cicaalive that is not ours runs, pid", other); return 0; }
     if (g_dsp_stale) {   /* "on" does nothing while the link is there: taken away first, so that it links and reboots again */
-        st = dspload_run("off"); clog_val("DSP patch: linked but the DSP was not rebooted, link taken away; status", st);
+        st = dspload_run("off", 1, DSPLOAD_MS); clog_val("DSP patch: linked but the DSP was not rebooted, link taken away; status", st);
         if (g_dspload_pid) return 0;
     }
-    st = dspload_run("on");
+    st = dspload_run("on", 1, DSPLOAD_MS);
     /* dspload links, then reboots the DSP: 2 and 3 are the reboot's failures */
     g_dsp_stale = st == (2 << 8) || st == (3 << 8);
     clog_val("DSP patch status", st);
@@ -2809,10 +2825,10 @@ static int dsp_patch_ensure() {
  * does. A link to another image is left alone (dspload checks that it is ours). */
 static void dsp_release() {
     if (!file_exists(CPL_AA_DSP_IMG) || !file_exists(CPL_DSPLOAD)) return;
-    int pid = spawnl(P_NOWAIT, CPL_DSPLOAD, CPL_DSPLOAD, "release", CPL_DSP_IMG, (char*)0);
-    int st = -1;
-    if (pid > 0) { for (int i = 0; i < 40 && waitpid(pid, &st, WNOHANG) != pid; ++i) { struct timespec t = {0, 50000000}; nanosleep(&t, 0); } }
-    clog_val("Android Auto installed: DSP link given back, status", st);
+    if (!dspload_free(DSPLOAD_REL_MS)) return;
+    int st = dspload_run("release", 0, DSPLOAD_REL_MS);
+    if (g_dspload_pid) clog("Android Auto installed: giving the DSP link back takes over 2 s, the next session waits for it");
+    else clog_val("Android Auto installed: DSP link given back, status", st);
 }
 /* Once per session: AuxIn's input is named DEC2 (decoder 3) by the helper auxsrc in its own process, and the DRA300's
  * decoder 3 is probed (libcicplay opens it once and closes it again). Not undone at the end of a session: nothing else is
@@ -3121,7 +3137,13 @@ static int do_connect(void* app, int automatic) {
     g_cp_polling = 1;
     if (spawn(&cp_poll_thread) != 0) {
         g_cp_polling = 0; ui(app, MODEL_STATUS, CPL_MSG_THREAD_ERROR);
-        if (ahead && g_cp_input) g_cp_input(CICPLAY_IN_BYEBYE, 0, 0);
+        /* What that thread does at a session's end: without it the session would run on unseen, with our hooks in, and the
+           next Connect would be told it is already running. */
+        clog("connect: no poll thread, the session just started is ended");
+        if (g_cp_input) g_cp_input(CICPLAY_IN_BYEBYE, 0, 0);
+        g_prep_stop = 1; g_prep_own = 0;
+        keys_restore();
+        g_ao_last_end = mono_ms(); g_ao_need_unplug = 1;
         if (automatic) ao_cancel("auto-open: no poll thread");
         return 0;
     }
@@ -4808,6 +4830,7 @@ static void mfl_btn_release_held(MflBtnState* st, const char* tag, const char* w
     st->held_btn_p1 = 0;
     st->cic_home_armed = 0;
     st->outside_armed = 0;
+    st->ring_ms = 0;   /* session end while a call rang: the next press, let go, must not answer or decline (mfl_btn_up took its own) */
     if (!held) return;
     int btn = held - 1;
     int rc = g_cp_input ? g_cp_input(CICPLAY_IN_BUTTON, btn, 0) : -1;
@@ -6986,20 +7009,25 @@ static void menu_press(void* app, const MenuItem* it) {
     if (it->kind == MK_NAVOUT || (it->kind == MK_RESET && note == MN_RESET_DONE)) settings_labels(app);
 }
 
+/* The button counts at once either way; when the files could not be changed, the page says that it was not saved (the next
+ * CIC start goes by the files). */
 static void hmi_on_auto(void* app) {
     int s = g_ao_state;
     int is_off = s == AO_WAIT ? file_exists(CPL_AUTO_OFF) || file_exists(CPL_AUTO_MARK)
                               : s == AO_OFF || s == AO_CRASH || s == AO_PAUSED;
+    int saved;
     if (is_off) {
         if (!g_ao_running) unlink(CPL_AUTO_MARK);
         unlink(CPL_AUTO_RETRY); unlink(CPL_AUTO_OFF);
         g_ao_off = 0; g_ao_crash = 0; g_ao_fails = 0; g_ao_usb_tries = 0; g_ao_lib_failed = 0;
+        saved = !file_exists(CPL_AUTO_OFF) && (g_ao_running || !file_exists(CPL_AUTO_MARK));
         clog("Auto-open on");
     } else {
-        touch(CPL_AUTO_OFF, 1); g_ao_off = 1;
+        saved = touch(CPL_AUTO_OFF, 1); g_ao_off = 1;
         clog("Auto-open off");
     }
     status_line(app);
+    if (!saved) { clog("Auto-open: not saved, only until the CIC restarts"); ui(app, MODEL_STATUS, CPL_MSG_MENU_NOT_SAVED); }
 }
 static void hmi_on_logs(void* app, int on) {
     g_logs = on;
