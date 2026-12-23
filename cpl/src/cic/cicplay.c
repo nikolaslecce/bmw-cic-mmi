@@ -81,7 +81,12 @@
 #include "wireless/cp_wireless.h"
 #include "wireless/ap_mlme.h"
 
+/* The session's handles (g_airplay, g_iap2, g_wireless, ...). Held while an input goes out to the phone, which takes
+ * seconds once the link has died: never taken on the HMI thread or on the Wi-Fi receive thread. */
 #define TAG "cicplay"
+/* What those two threads share with the session: g_status, g_result, g_request_ui and the start's look at g_busy. Held
+ * for a few instructions only (no call that can wait, no log line); may be taken with g_lock held, never before it. */
+static pthread_mutex_t g_ui_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static char g_status[128] = "not started";
@@ -266,9 +271,9 @@ static void log_setup(void)
 
 static void status(const char *s)
 {
-    pthread_mutex_lock(&g_lock);
+    pthread_mutex_lock(&g_ui_lock);
     snprintf(g_status, sizeof(g_status), "%s", s);
-    pthread_mutex_unlock(&g_lock);
+    pthread_mutex_unlock(&g_ui_lock);
     LOGI(TAG, "STATUS %s", s);
 }
 
@@ -1097,9 +1102,9 @@ static void on_command(void *user, const char *type, const char *params)
     (void)user;
     LOGI(TAG, "phone command \"%s\" %s", type, params ? params : "");
     if (type && strcmp(type, "requestUI") == 0) {
-        pthread_mutex_lock(&g_lock);
+        pthread_mutex_lock(&g_ui_lock);
         g_request_ui = 1;
-        pthread_mutex_unlock(&g_lock);
+        pthread_mutex_unlock(&g_ui_lock);
         LOGI(TAG, "phone requested car UI (OEM exit icon)");
     } else if (type && strcmp(type, "disableBluetooth") == 0) {
         LOGI(TAG, "phone sent disableBluetooth: dropping BT bootstrap link");
@@ -1140,9 +1145,9 @@ static void on_iap2_closed(void *user, enum iap2_link link, enum iap2_close_reas
     LOGI(TAG, "iap2[%d] closed: %s (%s)", (int)link, iap2_close_reason_name(reason), detail);
     cpl_meta_link_closed(link);
     if (link == IAP2_LINK_USB) {
-        pthread_mutex_lock(&g_lock);
+        pthread_mutex_lock(&g_ui_lock);
         snprintf(g_result, sizeof(g_result), "%s", CPL_MSG_RESULT_IAP2_ENDED); /* the reason: logged above */
-        pthread_mutex_unlock(&g_lock);
+        pthread_mutex_unlock(&g_ui_lock);
         g_closed = 1;
     }
 }
@@ -1635,10 +1640,10 @@ static void *worker(void *arg)
     }
     /* A hung USB (the cable's session ended that way) is put right by the wired open, never by the wireless one. */
     wireless = !cp_usb_qnx_dead() && !cp_usb_qnx_apple_present() && cp_rtl_qnx_probe(400);
-    pthread_mutex_lock(&g_lock);
+    pthread_mutex_lock(&g_ui_lock);
     g_wireless_mode = wireless;
     g_bt_peer[0] = '\0';
-    pthread_mutex_unlock(&g_lock);
+    pthread_mutex_unlock(&g_ui_lock);
     g_bt_drop_req = 0;
 
     ac.microphone = true;     /* FACBMIC voice 2 (voice_qnx.c) */
@@ -1815,10 +1820,10 @@ static void *worker(void *arg)
         worker_wait(200);
         if (wireless && wireless_ctx) {
             struct cp_stream *bt_stream = NULL;
-            pthread_mutex_lock(&g_lock);
+            pthread_mutex_lock(&g_ui_lock);
             bt_stream = g_pending_bt_stream;
             g_pending_bt_stream = NULL;
-            pthread_mutex_unlock(&g_lock);
+            pthread_mutex_unlock(&g_ui_lock);
             if (bt_stream) {
                 pthread_mutex_lock(&g_lock);
                 struct iap2_client *old_iap2 = g_iap2;
@@ -2026,10 +2031,10 @@ int cicplay_start(void)
     pthread_attr_t a;
     pthread_t t;
     int busy;
-    pthread_mutex_lock(&g_lock);         /* called from the HMI thread and from the plugin's auto-open thread */
+    pthread_mutex_lock(&g_ui_lock);      /* called from the HMI thread and from the plugin's auto-open thread */
     busy = g_busy;
     g_busy = 1;
-    pthread_mutex_unlock(&g_lock);
+    pthread_mutex_unlock(&g_ui_lock);
     if (busy)
         return 1;
     g_stop = 0;
@@ -2139,10 +2144,10 @@ int cicplay_audio_state(void) { return dra_out_state(); }
 int cicplay_take_request_ui(void)
 {
     int pending;
-    pthread_mutex_lock(&g_lock);
+    pthread_mutex_lock(&g_ui_lock);
     pending = g_request_ui;
     g_request_ui = 0;
-    pthread_mutex_unlock(&g_lock);
+    pthread_mutex_unlock(&g_ui_lock);
     return pending;
 }
 
