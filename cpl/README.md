@@ -122,7 +122,7 @@ setting shows its value, and the line under the buttons says when a change appli
 | | **Driver's side**: left-hand, right-hand drive | picks one | `drive.txt` | next Connect |
 | **Advanced** | **About**: version, HmiMain build, certificate, name on the iPhone, CIC language | reads them again | — | — |
 | | **Diagnostics**: CarPlay, picture, sound, call, auto-open, how the last session ended | reads them again | — | — |
-| | **Workarounds**: call audio fix, car data survey (checkboxes) | on / off | `nosvs.on`, `carsurvey.on` | next CIC start / Car data page |
+| | **Workarounds**: call audio fix, car data survey (checkboxes) | on / off | `nosvs.on`, `carsurvey.on` | next CIC start / Performance page |
 | | **Log level**: Info, Debugging | turns it over | `loglevel.txt` (`info` or `debug`) | at once |
 | | **Log size limit**: 1, 5, 10, 20 MB | the next size | `logsize.txt` (the number) | at once |
 | | **Buttons to defaults** | the second press within 8 s puts `buttons.txt` aside as `buttons.txt.bak` | `buttons.txt` | next Connect |
@@ -185,42 +185,49 @@ If `CHmiApplicationManager` cannot be resolved at runtime, `menu` and any `cic_h
 
 "With lights on" and "At night" need the car's signals, read so far in `B1107-501-1123B` and `B1107-501-1121A` (the same code 0x24 bytes lower) only; elsewhere only "Always" acts. The line under the choices shows what the car says now.
 
-## Car data
+## Performance
 
-**Car data**, under Settings on the CarPlay page, opens a page with what the car reports, refreshed once a second
-while it is open (BACK returns to the CarPlay page; no phone or CarPlay session needed):
+**Performance**, in BMW's own **Vehicle Info** menu, shows the driving numbers while it is open (no phone or CarPlay
+session needed):
 
-- G-force, at the top: two bars, sideways and brake / accel, each under its value ("Sideways 0.12 g, pushed right",
-  "Braking 0.25 g"). The middle of a bar is 0 g and its ends 0.5 g; the bars move four times a second
-  (`g-force:` lines in `plugin.log`)
-- 0-60 mph and quarter-mile times, each with the best so far: "ready" after a full second stopped, and a run starts when
-  the car moves off with the page open
-- Engine and oil temperature
-- Outside temperature
-- Fuel and range
-- Average consumption and average speed (on-board computer 1)
-- Engine speed, speed and gear
-- Mileage
-- Top speed and time moving, and the 60-0 mph braking distance, since the plugin started
+- G-force: two bars, sideways and brake / accel, each with its value on the same row ("Sideways 0.12 g", "Braking
+  0.25 g"). The middle of a bar is 0 g and its ends 0.5 g; the bars move four times a second (`g-force:` lines in
+  `plugin.log`)
+- Speed, gear and the top speed so far, once a second
+- Peak g, sideways and braking. A peak needs two readings in a row, so a single jolt does not count
+- The last 0-60 mph and quarter-mile times and the last 60-0 mph braking distance (feet, or metres when the car shows
+  km), each with the best so far. Each of these three rows is hidden until there is a number for it. A time needs a full
+  second stopped and then moving off with the page open
 
-The timers, the top speed and the braking distance use the wheels' speed while the page is open, else the GPS speed
-(which the plugin has only once a CarPlay session has run).
+The row **G-force circle** opens the same as a dot in a circle: the outer ring is 0.5 g, the inner one 0.25 g, and the dot
+is above the middle speeding up, below it braking and right of it in a left turn (`gforce_circle.h`, `png_out.h`).
 
-Each reading is taken the way BMW's own Car Data Service in HmiMain takes it (the same signal, field and scaling) and
-shown in the units set on the CIC: °C or °F, km or miles, litres or US / UK gallons; the averages come in the unit
-the on-board computer uses (L/100 km, mpg, km/L; km/h or mph). Where the CIC's own unit settings do not come, the
-units the cluster shows are used (its outside temperature unit; distance and volume from the on-board computer's
-speed and consumption units). A reading the car does not send shows "--", and the
-rest keeps updating. Only HmiMain's own requests for these values are sent (and, where HmiMain did not do it itself,
-its own call that lets them in); nothing is hooked and nothing is written to the car. The chassis number and the
-location are never read.
+The row **Tire pressures** opens a chart (the CIC's own) with three bars a tire: about a week ago (the newest drive 5 to 21
+days old), the last drive, and now. A tire losing air steps down while the others stand. The car sends the values
+only after a few minutes of driving; until then the numbers are the last drive's, and the line on top says so. The scale
+(0.025 bar a unit, shown in psi) and the order of the wheels are taken, not proven: compare them with a gauge once. The
+values are read while one of these pages is open and while CarPlay's display runs, and kept for up to 16 drives in
+`state/tires.txt` (`tires.h`, `tires:` lines in `plugin.log`).
+
+The row **Speed chart** opens the last 80 seconds in mph, a bar every 5 seconds; the newest one follows the speed
+(`speed_chart.h`).
+
+Peaks, best times and top speed are kept until the CIC restarts. The g-force and peaks are read only while the page is
+open. The timers, the top speed and the braking distance use the wheels' speed while the page is open; the top speed and
+the braking distance also go on with the page closed, from the GPS speed (which the plugin has only once a CarPlay
+session has run). An iPhone plugged in while the page is open starts CarPlay (Auto-open) once the page is left.
+
+Speed and gear are taken the way BMW's own Car Data Service in HmiMain takes them (the same signal, field and scaling),
+in the distance unit set on the CIC; where the CIC's own unit setting does not come, in the unit of the on-board
+computer's average speed. A reading the car does not send shows "--", and the rest keeps updating. Only HmiMain's own
+requests for these values are sent (and, where HmiMain did not do it itself, its own call that lets them in); nothing is
+hooked and nothing is written to the car. The chassis number and the location are never read.
 
 So far only `B1107-501-1121A`; on any other HmiMain, or if any code it calls differs, every line shows "--"
-(`car data ready=0` in `plugin.log`). With logging on, `plugin.log` gets `car data ready=1 (signals 11 of 11)`, the
-first value of each reading with its raw value and signal (`car data: outside temperature (0.1 C) = 22 (raw 0x98, from
-_ZTVN18CPxyKombiInterface21CKombiExternalDisplayE)`), and once per page open, 10 s after it opened, `car data: no value from …` for each reading
-still missing and, for each signal without a value, why (its proxy not connected, not attached, or asked with no
-answer); a proxy that is not connected is logged with which check failed.
+(`car data ready=0` in `plugin.log`). With logging on, `plugin.log` gets `car data ready=1 (signals 5 of 5)`, the
+first value of each reading with its raw value and signal, and once per page open, 10 s after it opened, `car data: no
+value from …` for each reading still missing and, for each signal without a value, why (its proxy not connected, not
+attached, or asked with no answer); a proxy that is not connected is logged with which check failed.
 
 **Survey (test switch).** With `carsurvey.on` in `CPLSET/` (installed as `carsurvey.on` beside the binaries), the page
 also reads, while it is open, the vehicle, climate and cluster signals HmiMain has beyond these

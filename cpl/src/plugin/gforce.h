@@ -1,6 +1,6 @@
 #ifndef CPL_GFORCE_H
 #define CPL_GFORCE_H
-/* The Car data page's g-force bars (cpl_hmi.cpp's trac_tick) and the wheel speed in cm/s. No HmiMain calls in here.
+/* The Performance page's g-force bars (cpl_hmi.cpp's trac_tick) and the wheel speed in cm/s. No HmiMain calls in here.
  *
  * Decoded from the 2026-12-20 drive (plugin.log "traction:" lines): CAccelerationVehicle holds two 12-bit signed values,
  * longitudinal at +126 (positive speeding up, negative braking: it follows the change of the wheel speed) and, at +128,
@@ -37,7 +37,18 @@ static inline unsigned gf_put(char* b, unsigned n, unsigned cap, const char* s) 
     while (*s && n + 1 < cap) b[n++] = *s++;
     return n;
 }
-/* "Sideways 0.12 g, pushed right", "Braking 0.25 g", ... ("--" without a signal); always 0-terminated. */
+/* "0.25 g" */
+static inline unsigned gf_put_g(char* b, unsigned n, unsigned cap, int units) {
+    char d[8];
+    unsigned cg = gf_cg(units), whole = (unsigned)car_udiv(cg, 100), frac = cg - whole * 100;
+    unsigned k = 0, t = (unsigned)car_udiv(frac, 10);
+    if (whole >= 10) { unsigned w10 = (unsigned)car_udiv(whole, 10); d[k++] = (char)('0' + w10); whole -= w10 * 10; }
+    d[k++] = (char)('0' + whole); d[k++] = '.'; d[k++] = (char)('0' + t); d[k++] = (char)('0' + frac - t * 10);
+    d[k] = 0;
+    return gf_put(b, gf_put(b, n, cap, d), cap, " g");
+}
+/* The text beside a bar, which shows the side: "Sideways 0.12 g", "Braking 0.25 g", ... ("--" without a signal); always
+ * 0-terminated. */
 static inline unsigned gf_text(char* b, unsigned cap, int kind, int units, int have) {
     unsigned n = 0;
     if (!cap) return 0;
@@ -46,17 +57,7 @@ static inline unsigned gf_text(char* b, unsigned cap, int kind, int units, int h
     if (kind == GF_LONG) n = gf_put(b, n, cap, !dir ? "Brake / accel " : units > 0 ? "Accelerating " : "Braking ");
     else n = gf_put(b, n, cap, "Sideways ");
     if (!have) n = gf_put(b, n, cap, "--");
-    else {
-        char d[8];
-        unsigned whole = (unsigned)car_udiv(cg, 100), frac = cg - whole * 100;
-        unsigned k = 0, t = (unsigned)car_udiv(frac, 10);
-        if (whole >= 10) { unsigned w10 = (unsigned)car_udiv(whole, 10); d[k++] = (char)('0' + w10); whole -= w10 * 10; }
-        d[k++] = (char)('0' + whole); d[k++] = '.'; d[k++] = (char)('0' + t); d[k++] = (char)('0' + frac - t * 10);
-        d[k] = 0;
-        n = gf_put(b, n, cap, d);
-        n = gf_put(b, n, cap, " g");
-        if (kind == GF_SIDE && dir) n = gf_put(b, n, cap, units > 0 ? ", pushed right" : ", pushed left");
-    }
+    else n = gf_put_g(b, n, cap, units);
     b[n] = 0;
     return n;
 }

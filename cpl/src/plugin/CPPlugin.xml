@@ -20,8 +20,6 @@
       <raAction id="397" />
       <raAction id="398" />
       <hmiAction id="399" target="32" />
-      <raAction id="400" />
-      <hmiAction id="401" target="39" />
       <raAction id="404" />
       <raAction id="304" />
       <hmiAction id="403" target="410" />
@@ -52,13 +50,6 @@
       <raDataModel id="452" />
       <raDataModel id="453" />
       <raDataModel id="454" />
-      <raDataModel id="455" />
-      <raDataModel id="456" />
-      <raDataModel id="457" />
-      <raDataModel id="458" />
-      <raDataModel id="459" />
-      <raDataModel id="460" />
-      <raDataModel id="461" />
       <raDataModel id="900"/><raDataModel id="901"/><raDataModel id="902"/><raDataModel id="903"/><raDataModel id="904"/><raDataModel id="905"/><raDataModel id="906"/><raDataModel id="907"/>
       <raDataModel id="908"/><raDataModel id="909"/><raDataModel id="910"/><raDataModel id="911"/><raDataModel id="912"/><raDataModel id="913"/><raDataModel id="914"/><raDataModel id="915"/>
       <raDataModel id="916"/><raDataModel id="917"/><raDataModel id="918"/><raDataModel id="919"/><raDataModel id="920"/><raDataModel id="921"/><raDataModel id="922"/><raDataModel id="923"/>
@@ -69,14 +60,6 @@
       <raDataModel id="956"/><raDataModel id="957"/><raDataModel id="958"/><raDataModel id="959"/><raDataModel id="960"/><raDataModel id="961"/><raDataModel id="962"/>
       <raBoolModel id="970"/><raBoolModel id="971"/><raBoolModel id="972"/><raBoolModel id="973"/><raBoolModel id="974"/><raBoolModel id="975"/>
       <raGaugeModel id="480" modelType="Progress" min="0" max="100" value="0" increment="1" />
-      <raGaugeModel id="462" min="0" max="100" value="50" increment="1" />
-      <raGaugeModel id="463" min="0" max="100" value="50" increment="1" />
-      <raDataModel id="464" />
-      <raDataModel id="465" />
-      <raDataModel id="466" />
-      <raDataModel id="467" />
-      <raDataModel id="468" />
-      <raDataModel id="469" />
       <raDataRequestModel id="430" modelType="vehicle.location" />
       <raDataRequestModel id="431" modelType="mmi.language" />
     </models>
@@ -93,7 +76,6 @@
           <label id="23" text="" model="382" />
           <label id="27" text="" model="386" />
           <button id="25" action="392" text="Settings" model="446" />
-          <button id="38" action="400" text="Car data" model="455" />
         </components>
       </hmiState>
       <terminalUI id="410" action="411" text="Apple CarPlay">
@@ -118,28 +100,6 @@
           <button id="35" action="397" text="At night" model="452" />
           <button id="36" action="398" text="Always" model="453" />
           <label id="37" text="" model="454" />
-        </components>
-      </hmiState>
-      <hmiState id="39" text="Car data">
-        <components>
-          <button id="57" action="404" text="--" model="464" />
-          <gauge id="46" text="" model="462" action="404">
-            <properties><property id="2" value="false" /></properties>
-          </gauge>
-          <button id="58" action="404" text="--" model="465" />
-          <gauge id="47" text="" model="463" action="404">
-            <properties><property id="2" value="false" /></properties>
-          </gauge>
-          <button id="48" action="404" text="--" model="466" />
-          <button id="50" action="404" text="--" model="468" />
-          <button id="40" action="404" text="--" model="456" />
-          <button id="41" action="404" text="--" model="457" />
-          <button id="42" action="404" text="--" model="458" />
-          <button id="43" action="404" text="--" model="459" />
-          <button id="44" action="404" text="--" model="460" />
-          <button id="45" action="404" text="--" model="461" />
-          <button id="49" action="404" text="--" model="467" />
-          <button id="51" action="404" text="--" model="469" />
         </components>
       </hmiState>
       <!-- the settings menus (settings_menu.h): their texts all come from libcicplay -->
@@ -231,10 +191,144 @@
       <actionEvent id="406" action="303" />
       <actionEvent id="407" action="393" />
       <actionEvent id="408" action="399" />
-      <actionEvent id="409" action="401" />
       <actionEvent id="870" action="850"/><actionEvent id="871" action="851"/><actionEvent id="872" action="852"/><actionEvent id="873" action="853"/>
       <actionEvent id="874" action="854"/><actionEvent id="875" action="855"/><actionEvent id="876" action="856"/><actionEvent id="877" action="857"/>
       <actionEvent id="878" action="858"/><actionEvent id="879" action="859"/><actionEvent id="880" action="860"/>
     </events>
+  </pluginApp>
+  <!-- BMW's Vehicle Info menu: the driving numbers. BMW's menu opens the page itself, so its focus is what loads
+       libcicplay and starts the reading (CPPlugin.cpp: sh_perf_focus). -->
+  <pluginApp applicationType="VehicleInformation" applicationWeight="0" text="Performance">
+    <actions>
+      <raAction id="470" />
+      <hmiAction id="471" target="520" />
+      <hmiAction id="473" target="540" />
+      <hmiAction id="474" target="560" />
+    </actions>
+    <models>
+      <raDataModel id="456" />
+      <raDataModel id="457" />
+      <raGaugeModel id="462" modelType="Balance" min="0" max="100" value="50" increment="1" />
+      <raGaugeModel id="463" min="0" max="100" value="50" increment="1" />
+      <raDataModel id="464" />
+      <raDataModel id="465" />
+      <raDataModel id="466" />
+      <raDataModel id="468" />
+      <raDataModel id="469" />
+      <!-- the g-force circle's -->
+      <raDataModel id="481" />
+      <raImageModel id="484" />
+      <raImageModel id="485" />
+      <raDataModel id="488" />
+      <raDataModel id="489" />
+      <!-- the tire pressures' and the speed chart's -->
+      <raChartModel id="487" />
+      <raDataModel id="490" />
+      <raDataModel id="491" />
+      <raDataModel id="492" />
+      <raDataModel id="493" />
+      <raDataModel id="494" />
+      <raDataModel id="495" />
+      <raDataModel id="496" />
+      <raDataModel id="497" />
+      <raChartModel id="498" />
+    </models>
+    <hmiStates>
+      <hmiState id="500" text="Performance">
+        <components>
+          <gauge id="501" text="Sideways --" model="462" textModel="464" action="470">
+            <properties><property id="2" value="false" /></properties>
+          </gauge>
+          <gauge id="502" text="Brake / accel --" model="463" textModel="465" action="470">
+            <properties><property id="2" value="false" /></properties>
+          </gauge>
+          <button id="503" action="470" text="--" model="456" />
+          <button id="504" action="470" text="--" model="457" />
+          <!-- hidden (property 3) until libcicplay has a number for them -->
+          <button id="505" action="470" text="" model="466">
+            <properties><property id="3" value="false" /></properties>
+          </button>
+          <button id="506" action="470" text="" model="468">
+            <properties><property id="3" value="false" /></properties>
+          </button>
+          <button id="507" action="470" text="" model="469">
+            <properties><property id="3" value="false" /></properties>
+          </button>
+          <button id="508" action="471" text="G-force circle" />
+          <button id="510" action="473" text="Tire pressures" />
+          <button id="511" action="474" text="Speed chart" />
+        </components>
+      </hmiState>
+      <!-- The g-force circle (gforce_circle.h). Only the first row of this page and the next two is laid out by BMW's
+           rules; properties 20 and 21 put the others at x and y below the title, 9 and 10 are width and height. -->
+      <hmiState id="520" text="G-force circle">
+        <components>
+          <button id="521" action="470" text="--" model="481" />
+          <image id="522" model="484">
+            <properties>
+              <property id="20" value="10" /><property id="21" value="66" />
+              <property id="9" value="320" /><property id="10" value="320" />
+            </properties>
+          </image>
+          <!-- the dot: libcicplay moves it with properties 20 and 21 -->
+          <image id="523" model="485">
+            <properties>
+              <property id="20" value="157" /><property id="21" value="213" />
+              <property id="9" value="26" /><property id="10" value="26" />
+            </properties>
+          </image>
+          <label id="524" text="Sideways --" model="488">
+            <properties><property id="20" value="350" /><property id="21" value="150" /><property id="9" value="320" /></properties>
+          </label>
+          <label id="525" text="Brake / accel --" model="489">
+            <properties><property id="20" value="350" /><property id="21" value="210" /><property id="9" value="320" /></properties>
+          </label>
+        </components>
+      </hmiState>
+      <!-- The two charts (tires.h, speed_chart.h). HmiMain's chart needs all six axis values, takes xAxisStep for the y
+           axis too, and has room for 16 bars. It hides what comes before it: the texts come after, the first on the
+           knob's row. -->
+      <hmiState id="540" text="Tires, psi">
+        <components>
+          <button id="541" action="470" text="" />
+          <chart id="542" model="487" xAxisMin="0" xAxisMax="16" yAxisMin="0" yAxisMax="50" xAxisStep="10" yAxisStep="10">
+            <properties><property id="20" value="0" /><property id="21" value="6" /></properties>
+          </chart>
+          <label id="543" text="--" model="490">
+            <properties><property id="20" value="10" /><property id="21" value="0" /><property id="9" value="640" /></properties>
+          </label>
+          <label id="544" text="FL --" model="491">
+            <properties><property id="20" value="56" /><property id="21" value="366" /><property id="9" value="130" /></properties>
+          </label>
+          <label id="545" text="FR --" model="492">
+            <properties><property id="20" value="196" /><property id="21" value="366" /><property id="9" value="130" /></properties>
+          </label>
+          <label id="546" text="RL --" model="493">
+            <properties><property id="20" value="336" /><property id="21" value="366" /><property id="9" value="130" /></properties>
+          </label>
+          <label id="547" text="RR --" model="494">
+            <properties><property id="20" value="476" /><property id="21" value="366" /><property id="9" value="130" /></properties>
+          </label>
+        </components>
+      </hmiState>
+      <hmiState id="560" text="Speed chart">
+        <components>
+          <button id="561" action="470" text="" />
+          <chart id="562" model="498" xAxisMin="0" xAxisMax="16" yAxisMin="0" yAxisMax="100" xAxisStep="20" yAxisStep="20">
+            <properties><property id="20" value="0" /><property id="21" value="6" /></properties>
+          </chart>
+          <label id="563" text="Speed --" model="495">
+            <properties><property id="20" value="10" /><property id="21" value="0" /><property id="9" value="640" /></properties>
+          </label>
+          <!-- these two stay as they are here -->
+          <label id="564" text="80 s ago" model="496">
+            <properties><property id="20" value="56" /><property id="21" value="366" /><property id="9" value="200" /></properties>
+          </label>
+          <label id="565" text="now" model="497">
+            <properties><property id="20" value="578" /><property id="21" value="366" /><property id="9" value="100" /></properties>
+          </label>
+        </components>
+      </hmiState>
+    </hmiStates>
   </pluginApp>
 </pluginApps>

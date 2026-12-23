@@ -50,6 +50,8 @@
  * restart starts there (voice_qnx.c echo_load). Kept with the AirPlay state,
  * which the installer never touches. */
 #define CPL_ECHO_MS_TXT CPL_STATE_DIR "/echo_ms.txt"
+/* The tire pressures of the last drives (plugin/tires.h), for the Performance page. Kept there for the same reason. */
+#define CPL_TIRES_TXT CPL_STATE_DIR "/tires.txt"
 /* Display lead passed to cicaalive ("vlead=N"): how long after its ring arrival
  * a picture is due. 150 ms covers slow P pictures (typical decode 43-49 ms,
  * peaks up to ~150 ms); later pictures are shown as soon as decoded. */
@@ -283,7 +285,7 @@
  * "Radio with CarPlay" button writes or removes it (and it takes effect at once). */
 #define CPL_KEEPPIC_ON CPL_DIR "/keeppic.on"
 
-/* Test switch: with carsurvey.on, the Car data page also reads HmiMain's other car signals while it is open and logs
+/* Test switch: with carsurvey.on, the Performance page also reads HmiMain's other car signals while it is open and logs
  * which ones the car sends, with their raw bytes (plugin.log "car survey:"). Read at each page open. */
 #define CPL_CARSURVEY_ON CPL_DIR "/carsurvey.on"
 

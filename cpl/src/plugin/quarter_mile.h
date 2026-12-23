@@ -1,9 +1,9 @@
-/* The Car data page's quarter-mile timer: pure logic, fed GPS speed samples (cm/s), no libc (C99 and C++).
+/* The Performance page's quarter-mile timer: pure logic, fed GPS speed samples (cm/s), no libc (C99 and C++).
  * Armed ("ready") after a full second stopped (under QM_MOVE_CMS with a valid fix), like the 0-60 timer; a run starts
  * at the last stopped sample once the speed rises past QM_MOVE_CMS. Distance is the speed integrated over time
  * (trapezoids, a gap capped at QM_GAP_MS); the run ends where it reaches QM_DIST_CM (402.34 m), interpolated within
  * the last sample gap, with the speed of that sample as the trap speed. A lost fix, falling back under QM_MOVE_CMS
- * or QM_MAX_MS without finishing abort the run. The lowest time is kept as the best.
+ * or QM_MAX_MS without finishing abort the run. The lowest time is kept as the best. The line: as the 0-60 timer's.
  * Host tests: bmw-cic-mmi-notes/tests/quarter_mile_test.c. */
 #ifndef QUARTER_MILE_H
 #define QUARTER_MILE_H
@@ -85,23 +85,16 @@ static inline unsigned qm_put_uint(char* b, unsigned n, unsigned cap, unsigned l
     return n;
 }
 
-/* The line, terminated; its length. */
+/* "1/4 mi  15.9 s @ 88 mph · best 15.7 s", empty before the first finished run; terminated; its length. */
 static inline unsigned qm_text(const struct QuarterMile* q, char* b, unsigned cap) {
     unsigned n = 0;
     if (!cap) return 0;
-    n = lt_put(b, n, cap, "1/4 mi  ");
-    if (q->state == QM_RUN) n = lt_put(b, n, cap, "running...");
-    else if (q->state == QM_READY) n = lt_put(b, n, cap, "ready");
-    else if (q->last >= 0) {
-        n = lt_put_secs(b, n, cap, q->last);
+    if (q->last >= 0) {
+        n = lt_put_secs(b, lt_put(b, n, cap, "1/4 mi  "), cap, q->last);
         n = lt_put(b, n, cap, " @ ");
         n = qm_put_uint(b, n, cap, (unsigned long)q->last_mph);
-        n = lt_put(b, n, cap, " mph");
-    } else n = lt_put(b, n, cap, "--");
-    if (q->state != QM_RUN && q->best >= 0) {
-        n = lt_put(b, n, cap, "  (best ");
+        n = lt_put(b, n, cap, " mph" CAR_SEP "best ");
         n = lt_put_secs(b, n, cap, q->best);
-        n = lt_put(b, n, cap, ")");
     }
     b[n] = 0;
     return n;
