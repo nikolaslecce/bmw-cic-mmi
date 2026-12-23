@@ -52,6 +52,7 @@ int* __get_errno_ptr(void);
 #define ESRCH 3
 #define ECHILD 10
 #define EINTR 4
+#define ENOENT 2
 #define P_NOWAIT 1
 #define WNOHANG 0x0040
 #define O_WRONLY 0x0001
@@ -262,12 +263,35 @@ static unsigned int tr_status_part(char* buf, unsigned int pos, unsigned int cap
 static void status_remember(const char* v) {
     if (g_ui_mtx_ready) { pthread_mutex_lock(g_ui_mtx); copy_str(g_ui_status, v, sizeof g_ui_status); pthread_mutex_unlock(g_ui_mtx); }
 }
+/* CPPlugin deletes the app right after hmi_destroy, and the poll thread may still run then (it is detached, and can be in
+ * the middle of a wait of seconds). So another thread than the HMI's sends only while its app is still g_app, and
+ * ui_close (hmi_destroy) waits for a send on its way. A count, not the mutex held during the send: that one may need the
+ * HMI thread. */
+static int g_ui_out = 0;   /* such sends on their way, under g_ui_mtx */
+static void ui_out(void* a, unsigned m, const char* v) {
+    int other = g_ui_mtx_ready && pthread_self() != g_hmi_tid;
+    if (other) {
+        pthread_mutex_lock(g_ui_mtx); int ok = a == g_app; if (ok) ++g_ui_out; pthread_mutex_unlock(g_ui_mtx);
+        if (!ok) return;
+    }
+    g_host.ui(a, m, v);
+    if (other) { pthread_mutex_lock(g_ui_mtx); --g_ui_out; pthread_mutex_unlock(g_ui_mtx); }
+}
+static void ui_close() {
+    if (!g_ui_mtx_ready) { g_app = 0; return; }
+    pthread_mutex_lock(g_ui_mtx); g_app = 0; int out = g_ui_out; pthread_mutex_unlock(g_ui_mtx);
+    for (int i = 0; out && i < 40; ++i) {   /* 2 s at most */
+        struct timespec t = {0, 50000000}; nanosleep(&t, 0);
+        pthread_mutex_lock(g_ui_mtx); out = g_ui_out; pthread_mutex_unlock(g_ui_mtx);
+    }
+    if (out) clog_val("destroy: a text for the page is still on its way after 2 s", out);
+}
 /* remember 0: a re-send of the remembered line, which must not replace a newer one sent meanwhile. */
 static void ui_send(void* a, unsigned m, const char* v, int remember) {
     if (!a || !g_host.ui) return;
     if (!v) v = "";
     if (m == MODEL_STATUS && remember) status_remember(v);
-    if (m != MODEL_STATUS || g_lang == CPL_LANG_EN) { g_host.ui(a, m, v); return; }
+    if (m != MODEL_STATUS || g_lang == CPL_LANG_EN) { ui_out(a, m, v); return; }
     char line[sizeof g_ui_status], part[200], out[640];
     copy_str(line, v, sizeof line);
     unsigned n = 0;
@@ -283,7 +307,7 @@ static void ui_send(void* a, unsigned m, const char* v, int remember) {
         p = sep + 3;
     }
     out[n] = 0;
-    g_host.ui(a, m, out);
+    ui_out(a, m, out);
 }
 static void ui(void* a, unsigned m, const char* v) { ui_send(a, m, v, 1); }
 static inline void host_trigger(void* a, unsigned e) { if (a && g_host.trigger_event) g_host.trigger_event(a, e); }
@@ -1816,11 +1840,15 @@ static int auto_pending() {
  *  - the display stopping (MENU, PDC...) during voice keeps 0x31: the stop releases
  *    0x80 as usual, a refusal of that release is taken as released (iba_release_err).
  * An answer by handle that never comes is taken as granted / released after
- * CPL_VOICE_ACK_MS (the call itself returned success). */
+ * CPL_VOICE_ACK_MS (the call itself returned success); a release only if 0x31 is not
+ * listed any more (voice_release_failed). */
 enum { V_IDLE = 0, V_REQ, V_ON, V_REL, V_MEDIA };
 enum { CONN_VOICE = 0x31 };
+/* A release of 0x31 or 0x58 that did not work (voice_release_failed, prompt_release_failed): sent again. */
+enum { CONN_REL_TRIES = 2, CONN_REL_RETRY_MS = 1000 };
 static struct {
     int st; unsigned handle; long since;   /* request in flight (V_REQ, V_REL, V_MEDIA) */
+    int rel_tries; long rel_at;            /* V_ON with rel_tries: the release is sent again at rel_at */
     long last_want; int tries; long retry_at;
     int media_displaced, media_tries; long media_retry_at;
     int begin_wait, logged_want;
@@ -1836,7 +1864,7 @@ static int voice_media_displaced() { return g_v.media_displaced; }
 /* The player's own 0x80 release went through: nothing of it is left to bring back. */
 static void voice_media_released() { g_v.media_displaced = 0; g_v.media_tries = 0; g_voice_note = ""; }
 static void voice_granted() {
-    g_v.st = V_ON; g_v.tries = 0; g_v.media_tries = 0; g_v.media_retry_at = 0; g_voice_note = "";
+    g_v.st = V_ON; g_v.rel_tries = 0; g_v.tries = 0; g_v.media_tries = 0; g_v.media_retry_at = 0; g_voice_note = "";
     if (media_held()) g_v.media_displaced = 1;
     g_cp_voice_conn(1);
     clog_val("voice: 0x31 granted, media 0x80 displaced", g_v.media_displaced);
@@ -1845,6 +1873,20 @@ static void voice_refused(long now) {
     g_v.st = V_IDLE; ++g_v.tries; g_v.retry_at = now + CPL_VOICE_RETRY_MS;
     clog_val("voice: 0x31 refused, attempt", g_v.tries);
     if (g_v.tries >= CPL_VOICE_TRIES) { g_voice_note = CPL_MSG_NOTE_MIC_REFUSED; clog("voice: 0x31 given up for this voice episode"); }
+}
+/* 0x31's release was not sent (sent 0), refused or not answered. While 0x31 is up the music stays muted, so it is sent
+ * again, CONN_REL_TRIES times, if it was not sent or the connection table still lists 0x31 (as media_unanswered does for
+ * 0x80). Not listed, or the table not readable: taken as released. */
+static void voice_release_failed(const char* what, int sent, long now) {
+    static const unsigned short kVoice[] = {CONN_VOICE};
+    clog(what);
+    if ((!sent || hsct_has(kVoice, 1, 0) == 1) && g_v.rel_tries < CONN_REL_TRIES) {
+        g_v.st = V_ON; ++g_v.rel_tries; g_v.rel_at = now + CONN_REL_RETRY_MS;
+        clog_val("voice: 0x31 still up, released again in 1 s, attempt", g_v.rel_tries);
+        return;
+    }
+    g_v.st = V_IDLE; g_v.rel_tries = 0;
+    clog("voice: 0x31 taken as released");
 }
 static void voice_media_failed(long now) {
     g_v.st = V_IDLE; ++g_v.media_tries; g_v.media_retry_at = now + CPL_MEDIA_RETRY_MS;
@@ -1870,7 +1912,10 @@ static int voice_result(int release, unsigned h, int ok) {
     if (pthread_self() != g_iba_tid) { g_iba_suspended = 1; return 1; }
     long now = mono_ms();
     if (g_v.st == V_REQ) { if (ok) voice_granted(); else voice_refused(now); }
-    else if (g_v.st == V_REL) { g_v.st = V_IDLE; clog_val("voice: 0x31 released, ok", ok); }
+    else if (g_v.st == V_REL) {
+        if (ok) { g_v.st = V_IDLE; g_v.rel_tries = 0; clog_val("voice: 0x31 released, ok", ok); }
+        else voice_release_failed("voice: 0x31 release refused", 1, now);
+    }
     else if (ok) {
         g_v.st = V_IDLE; g_v.media_displaced = 0; g_voice_note = ""; clog_media("back after voice", 1);
         g_ent_seen = 0; g_ent_gone_ms = 0; g_ent_other = 0;   /* listed again by the next table update */
@@ -1906,7 +1951,7 @@ static void voice_tick(void* app, long now) {
     if (voice_in_flight()) {
         if ((unsigned long)(now - g_v.since) <= (unsigned long)CPL_VOICE_ACK_MS) return;
         if (g_v.st == V_REQ) { clog("voice: no answer to 0x31, taken as granted"); voice_granted(); }
-        else if (g_v.st == V_REL) { clog("voice: no answer to the 0x31 release, taken as released"); g_v.st = V_IDLE; }
+        else if (g_v.st == V_REL) voice_release_failed("voice: no answer to the 0x31 release", 1, now);
         else { clog("voice: no answer to audio 0x80 again"); voice_media_failed(now); }
         return;
     }
@@ -1917,10 +1962,15 @@ static void voice_tick(void* app, long now) {
     int phase = g_auto_player.phase;
     if (g_v.st == V_ON) {
         int hold = session && (unsigned long)(now - g_v.last_want) < (unsigned long)CPL_VOICE_HOLD_MS;
-        if (hold) return;
-        clog(!session ? "voice: session ended -> release 0x31" : "voice: done -> release 0x31");
-        g_cp_voice_conn(0);
-        if (!voice_issue(V_REL, CONN_VOICE, now)) { clog("voice: 0x31 release not sent"); g_v.st = V_IDLE; }
+        if (hold) {
+            if (g_v.rel_tries) { g_v.rel_tries = 0; g_cp_voice_conn(1); clog("voice: wanted again, 0x31 was still up: kept"); }
+            return;
+        }
+        if (!g_v.rel_tries) {
+            clog(!session ? "voice: session ended -> release 0x31" : "voice: done -> release 0x31");
+            g_cp_voice_conn(0);
+        } else if ((long)(now - g_v.rel_at) < 0) return;
+        if (!voice_issue(V_REL, CONN_VOICE, now)) voice_release_failed("voice: 0x31 release not sent", 0, now);
         return;
     }
     if (g_iba.audio_later && session && !wanted && !g_iba.stopping) { g_iba.audio_later = 0; clog("voice: 0x31 is free -> audio 0x80 for the running display"); }
@@ -1956,11 +2006,13 @@ static void voice_tick(void* app, long now) {
  *    "wanted"; refused -> retried CPL_PROMPT_TRIES times, CPL_PROMPT_RETRY_MS apart, per prompt.
  *  - released when not wanted any more or when the session ended.
  *  - 0x80 stays ours under it (cross action 1, read): nothing is asked for again after it.
- * An answer by handle that never comes is taken as granted / released after CPL_VOICE_ACK_MS. */
+ * An answer by handle that never comes is taken as granted / released after CPL_VOICE_ACK_MS; a release only if 0x58 is
+ * not listed any more (prompt_release_failed). */
 enum { P_IDLE = 0, P_REQ, P_ON, P_REL };
 enum { CONN_PROMPT = 0x58 };
 static struct {
     int st; unsigned handle; long since;   /* request in flight (P_REQ, P_REL) */
+    int rel_tries; long rel_at;            /* as g_v's */
     long last_want; int tries; long retry_at; int logged_want;
 } g_p;                                     /* .bss: zero = P_IDLE */
 static int prompt_lib() { return g_cp_prompt_wanted && g_cp_prompt_conn; }
@@ -1978,7 +2030,7 @@ static int prompt_issue(int st, long now) {
     return 1;
 }
 static void prompt_granted() {
-    g_p.st = P_ON; g_p.tries = 0;
+    g_p.st = P_ON; g_p.rel_tries = 0; g_p.tries = 0;
     g_cp_prompt_conn(1);
     clog("prompts: 0x58 granted (FABNavi, the CIC mixes it over the music)");
 }
@@ -1987,12 +2039,25 @@ static void prompt_refused(long now) {
     clog_val("prompts: 0x58 refused, attempt", g_p.tries);
     if (g_p.tries >= CPL_PROMPT_TRIES) clog("prompts: 0x58 given up for this prompt (it expires unheard)");
 }
+/* As voice_release_failed: while 0x58 is up the CIC holds the music down to the navigation volume. */
+static void prompt_release_failed(const char* what, int sent, long now) {
+    static const unsigned short kPrompt[] = {CONN_PROMPT};
+    clog(what);
+    if ((!sent || hsct_has(kPrompt, 1, 0) == 1) && g_p.rel_tries < CONN_REL_TRIES) {
+        g_p.st = P_ON; ++g_p.rel_tries; g_p.rel_at = now + CONN_REL_RETRY_MS;
+        clog_val("prompts: 0x58 still up, released again in 1 s, attempt", g_p.rel_tries);
+        return;
+    }
+    g_p.st = P_IDLE; g_p.rel_tries = 0;
+    clog("prompts: 0x58 taken as released");
+}
 /* From the audio connection listeners (see iba_audio_ack): 1 if the answer was ours. */
 static int prompt_result(int release, unsigned h, int ok) {
     if (!prompt_in_flight() || h != g_p.handle || release != (g_p.st == P_REL)) return 0;
     if (pthread_self() != g_iba_tid) { g_iba_suspended = 1; return 1; }
     if (g_p.st == P_REQ) { if (ok) prompt_granted(); else prompt_refused(mono_ms()); }
-    else { g_p.st = P_IDLE; clog_val("prompts: 0x58 released, ok", ok); }
+    else if (ok) { g_p.st = P_IDLE; g_p.rel_tries = 0; clog_val("prompts: 0x58 released, ok", ok); }
+    else prompt_release_failed("prompts: 0x58 release refused", 1, mono_ms());
     return 1;
 }
 /* The executor worker has to keep ticking for the prompts. */
@@ -2010,17 +2075,22 @@ static void prompt_tick(void* app, long now) {
     if (prompt_in_flight()) {
         if ((unsigned long)(now - g_p.since) <= (unsigned long)CPL_VOICE_ACK_MS) return;
         if (g_p.st == P_REQ) { clog("prompts: no answer to 0x58, taken as granted"); prompt_granted(); }
-        else { clog("prompts: no answer to the 0x58 release, taken as released"); g_p.st = P_IDLE; }
+        else prompt_release_failed("prompts: no answer to the 0x58 release", 1, now);
         return;
     }
     /* A prompt before the picture was ever shown: the check registers the listeners. */
     if (wanted && !g_iba_checked) iba_check(app);
     if (!g_iba.ready || g_iba_suspended || g_iba.pending() || voice_in_flight()) return;
     if (g_p.st == P_ON) {
-        if (session && (unsigned long)(now - g_p.last_want) < (unsigned long)CPL_PROMPT_HOLD_MS) return;
-        clog(!session ? "prompts: session ended -> release 0x58" : "prompts: done -> release 0x58");
-        g_cp_prompt_conn(0);
-        if (!prompt_issue(P_REL, now)) { clog("prompts: 0x58 release not sent"); g_p.st = P_IDLE; }
+        if (session && (unsigned long)(now - g_p.last_want) < (unsigned long)CPL_PROMPT_HOLD_MS) {
+            if (g_p.rel_tries) { g_p.rel_tries = 0; g_cp_prompt_conn(1); clog("prompts: wanted again, 0x58 was still up: kept"); }
+            return;
+        }
+        if (!g_p.rel_tries) {
+            clog(!session ? "prompts: session ended -> release 0x58" : "prompts: done -> release 0x58");
+            g_cp_prompt_conn(0);
+        } else if ((long)(now - g_p.rel_at) < 0) return;
+        if (!prompt_issue(P_REL, now)) prompt_release_failed("prompts: 0x58 release not sent", 0, now);
         return;
     }
     if (!wanted) { g_p.tries = 0; g_p.retry_at = 0; return; }
@@ -2527,7 +2597,7 @@ static void* auto_worker(void*) {
         pthread_mutex_lock(g_auto_mtx);
         int shutdown = g_auto_shutdown, need = g_auto_need_tick || g_auto_command || g_hmi_jobs || g_car_open || g_tires_out_n;
         pthread_mutex_unlock(g_auto_mtx);
-        int finish = shutdown, idle = !shutdown && !need && !auto_pending();
+        int finish = shutdown, idle = !shutdown && !need && !auto_pending(), no_exec = 0;
         if (idle) finish = 1;
         if (!finish && auto_pending()) {
             pthread_mutex_lock(g_auto_mtx);
@@ -2550,11 +2620,16 @@ static void* auto_worker(void*) {
             }
         } else if (!finish) {
             waiting = 0; told_late = 0; prep_wait = 0;
-            if (!iba_queue()) { if (++queue_failed >= 4) { auto_publish(CPL_MSG_CIC_NO_COMMUNICATION); finish = 1; } }
+            if (!iba_queue()) {
+                if (++queue_failed >= 4) { auto_publish(CPL_MSG_CIC_NO_COMMUNICATION); finish = 1; no_exec = !g_iba_marshal_ok; }
+            }
             else queue_failed = 0;
         }
         if (finish) {
             pthread_mutex_lock(g_auto_mtx);
+            /* No HMI executor was found: nothing asked for can ever run. Left in place, the command would start this worker
+               over and over, and Connect would be refused as still closing until the CIC restarts. */
+            if (no_exec) { g_auto_command = 0; g_auto_need_tick = 0; g_hmi_jobs = 0; }
             /* the Performance page opened since need was read (its auto_request(0) saw this worker still running) */
             if (!g_auto_shutdown && (g_auto_command || g_hmi_jobs || (idle && g_car_open))) { g_auto_abort = 0; g_auto_need_tick = 1; waiting = 0; queue_failed = 0; }
             else { g_auto_worker = 0; g_hmi_jobs = 0; pthread_mutex_unlock(g_auto_mtx); return 0; }
@@ -2928,7 +3003,7 @@ static void* cp_poll_thread(void*) {
     g_disp_closed = 0;
     g_dra_probed = (ahead & PREP_DRA) != 0; g_dra_fail = 0; g_dra_note = "";
     aux_ensure();
-    while (app && g_app) {
+    while (app && app == g_app) {   /* not hmi_destroy's 0, nor the app of a later create */
         /* Once a session, while the phone's handshake still runs and auxsrc has set 0x80's input: the display start's
            steps that need nothing of the phone go ahead on the HMI thread (display_prep). */
         if (g_live_user && !live_req && !prep_posted && g_aux > 0 && !g_cp_video()) {
@@ -4680,9 +4755,9 @@ static int tel_call_state() { return g_cp_call_state ? g_cp_call_state() : CPL_C
 static int g_mute_paused = 0;
 static void mute_pause_seen() {
     static const unsigned short kMute[] = {HSCT_CONN_MUTE}, kMine[] = {CONN_ENT};
-    unsigned state = 0;
-    int ent = hsct_has(kMine, 1, 0, &state), muted = ent && hsct_has(kMute, 1, 0);
+    int ent = hsct_has(kMine, 1, 0), muted = ent == 1 ? hsct_has(kMute, 1, 0) : 0;
     if (!g_cp_input || !g_cp_busy || !g_cp_busy()) { g_mute_paused = 0; return; }
+    if (ent < 0 || muted < 0) return;   /* the table is not readable now: neither muted nor over; its next change tells */
     if (muted && !g_mute_paused && tel_call_state() == CPL_CALL_IDLE) {
         if (g_cp_input(CICPLAY_IN_BUTTON, AP_BUTTON_PAUSE, 1) == 0) g_cp_input(CICPLAY_IN_BUTTON, AP_BUTTON_PAUSE, 0);
         g_mute_paused = 1; clog("mute: CarPlay paused");
@@ -6648,21 +6723,16 @@ static void setting_popups() {
     }
     clog(on ? "settings: CIC messages on (popups.on)" : "settings: CIC messages off (popups.on removed)");
 }
-/* buttons.txt as the file has it: at most cap - 1 bytes, 0-terminated (no file: empty). Its length; *whole 0 when the file
-   is longer than that (it is then not written back). */
+/* buttons.txt as the file has it: at most cap - 1 bytes, 0-terminated (no file: empty). Its length; *whole 0 when that is
+   not all of it (the file is longer, or could not be opened or read to its end): it is then not written back. */
 static unsigned buttons_file_read(char* buf, unsigned cap, int* whole) {
     unsigned len = 0;
-    int fd = open(CPL_BUTTONS_TXT, 0 /* O_RDONLY */, 0);
-    if (fd >= 0) {
-        while (len + 1 < cap) {
-            int r = read(fd, buf + len, (unsigned)(cap - 1 - len));
-            if (r <= 0) break;
-            len += (unsigned)r;
-        }
-        close(fd);
-    }
+    int fd = open(CPL_BUTTONS_TXT, 0 /* O_RDONLY */, 0), r = 1;
+    if (fd < 0) { *whole = errno == ENOENT; buf[0] = 0; return 0; }
+    while (len + 1 < cap && (r = read(fd, buf + len, (unsigned)(cap - 1 - len))) > 0) len += (unsigned)r;
+    close(fd);
     buf[len] = 0;
-    *whole = len + 1 < cap;
+    *whole = r == 0;   /* the end of the file was seen */
     return len;
 }
 /* path's whole text replaced: written to tmp, then renamed over it, so a power cut leaves the old file or the new one. */
@@ -6679,7 +6749,7 @@ static int buttons_file_set(const char* key, const char* value) {
     static char in[8192], out[8192 + 64];
     int whole = 0;
     unsigned len = buttons_file_read(in, sizeof in, &whole);
-    if (!whole) { clog("settings: " CPL_BUTTONS_TXT " too long to edit, unchanged"); return 0; }
+    if (!whole) { clog("settings: " CPL_BUTTONS_TXT " too long to edit or not readable, unchanged"); return 0; }
     int n = cpl_buttons_set_line(in, len, key, value, out, sizeof out);
     if (n < 0 || !file_replace(CPL_BUTTONS_TXT, CPL_BUTTONS_TXT ".new", out, (unsigned)n)) {
         clog("settings: " CPL_BUTTONS_TXT " could not be written, unchanged");
@@ -6823,6 +6893,7 @@ static int menu_press_key(int k) {
     static char buf[8192];
     CplButtonConfig cfg; int whole = 0, passed = 0;
     unsigned len = buttons_file_read(buf, sizeof buf, &whole);
+    if (!whole) { clog("settings: " CPL_BUTTONS_TXT " too long or not readable, unchanged"); return MN_NOT_SAVED; }
     cpl_buttons_parse(buf, len, &cfg, 0, 0, 0);
     int act = menu_key_next(&cfg, k, &passed);
     if (act < 0) { clog("settings: no other action for this key (one key must lead to the CIC menu)"); return MN_NEED_EXIT; }
@@ -6834,6 +6905,7 @@ static int menu_press_flag(int kind) {
     static char buf[8192];
     CplButtonConfig cfg; int whole = 0;
     unsigned len = buttons_file_read(buf, sizeof buf, &whole);
+    if (!whole) { clog("settings: " CPL_BUTTONS_TXT " too long or not readable, unchanged"); return MN_NOT_SAVED; }
     cpl_buttons_parse(buf, len, &cfg, 0, 0, 0);
     int ok = kind == MK_WHEEL_DIR ? buttons_file_set("mfl_wheel_inverted", cfg.mfl_wheel_inverted ? "0" : "1")
                                   : buttons_file_set("call_list", cfg.call_list ? "off" : "on");
@@ -6979,7 +7051,7 @@ static void hmi_destroy() {
         typedef void (*Dtor)(void*); ((Dtor)iba_a(0x08d6ed6cUL))(g_iba_target); g_iba_target_live = 0;
     }
     cpl_meta_hmi_stop();   /* the entertainment page's and status bar's texts put back */
-    g_app = 0;
+    ui_close();   /* last: g_app 0, and nothing of ours still sends to the app */
 }
 
 static const cpl_hmi_ops kHmiOps = {
