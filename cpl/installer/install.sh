@@ -1,35 +1,42 @@
 #!/bin/ksh
-# CarPlay (CPPlugin) installer for the BMW CIC HIGH (encoded as /fs/usb0/copie_scr.sh).
+# CarPlay (CPPlugin) installer for the BMW CIC HIGH: the CarPlay package's install.sh (docs/PACKAGES.md), on the stick
+# as CPL/install.sh, run by the install stick's launcher (com/instmenu).
 #
-#  1. Copies dspload from the stick to /tmp: the helper for byte compares, the DSP image and the reboot.
-#  2. CPL/install.sh: logs to the stick, CarPlay's files, its settings.
-#  3. Reboots the CIC only if something changed (so it never loops).
+#  1. Copies dspload from the stick to /tmp: the helper for byte compares and the DSP image.
+#  2. CPL/cpl_install.sh: logs to the stick, CarPlay's files, its settings.
+#  3. Asks for the restart only if something changed (so it never loops); the launcher restarts the CIC once, at the
+#     end of everything it runs.
 # Its report goes to the stick only: CPLINSTALL.TXT.
 #
-# Run by the install-menu stick (com/instmenu) as a plain script, with two settings the CarPlay stick never sets:
-#   CPL_PROGRESS      a file: each step writes "<pct> <text>" (or "ERR <text>") to it for the menu's progress bar.
-#   CPL_DEFER_REBOOT  a file: when something changed, it is created and the CIC is not rebooted (the menu reboots
-#                     once, after the other plugin). Exit 86 when the install stopped on an error.
-#   CPL_SKIP_LOGS     set: the logs are not collected (the menu has done it).
+# From the launcher:
+#   USB            the stick (/fs/usb0); PKG its CPL/ folder.
+#   PKG_PROGRESS   a file: each step writes "<pct> <text>" (or "ERR <text>") to it for the menu's progress bar.
+#   PKG_REBOOT     a file: created when something changed (the CIC has to restart). Exit 86 when the install stopped
+#                  on an error.
+#   PKG_SKIP_LOGS  set: the logs are not collected (the launcher has done it).
 PATH=/bin:/usr/bin:/sbin:/usr/sbin:/opt/bin:/mnt/EFS_RO/opt/bin:/mnt/EFS_RO/bin:/proc/boot
 export PATH
 umask 022
-USB=/fs/usb0
-PAY="$USB/CPL"
+USB=${USB:-/fs/usb0}
+PAY=${PKG:-$USB/CPL}
 LOG="$USB/CPLINSTALL.TXT"
 PLUG=/mnt/EFS_RO/Hmi/data/ro/Plugins
 V=/tmp/cpl_dspload
 [ -d "$PAY" ] || exit 0
 VER=
-[ -f "$USB/VERSION" ] && read VER <"$USB/VERSION"
-echo "CarPlay installer ${VER:-(no VERSION on the stick)}" >"$LOG" || exit 80
+if [ -f "$PAY/package.txt" ]; then
+    while IFS= read -r L; do
+        case "$L" in version=*) VER=${L#version=} ;; esac
+    done <"$PAY/package.txt"
+fi
+echo "CarPlay installer ${VER:-(no version in package.txt)}" >"$LOG" || exit 80
 exec >>"$LOG" 2>&1
 flush() {
     /bin/sync 2>/dev/null
     sync 2>/dev/null
 }
 prog() {
-    [ -n "$CPL_PROGRESS" ] && echo "$*" >"$CPL_PROGRESS"
+    [ -n "$PKG_PROGRESS" ] && echo "$*" >"$PKG_PROGRESS"
     return 0
 }
 prog "2 STARTING"
@@ -76,7 +83,7 @@ inst() {
     CHANGED=1
 }
 
-. "$PAY/install.sh"
+. "$PAY/cpl_install.sh"
 
 flush
 if [ "$CPL_FAILED" = 1 ]; then
@@ -86,13 +93,11 @@ elif [ "$CHANGED" = 1 ]; then
 else
     prog "100 CARPLAY UP TO DATE"
 fi
-if [ "$CHANGED" = 1 ] && [ -n "$CPL_DEFER_REBOOT" ]; then
-    echo "INSTALLED_REBOOT_DEFERRED (the install menu reboots)"
-    : >"$CPL_DEFER_REBOOT"
+if [ "$CHANGED" = 1 ] && [ -n "$PKG_REBOOT" ]; then
+    echo "INSTALLED_REBOOT_ASKED (the launcher restarts the CIC)"
+    : >"$PKG_REBOOT"
 elif [ "$CHANGED" = 1 ]; then
-    echo "INSTALLED_REBOOTING"
-    flush
-    "$V" sysreboot
+    echo "INSTALLED_RESTART_NEEDED (run without PKG_REBOOT: restart the CIC)"
 else
     echo "UP_TO_DATE_NO_REBOOT"
 fi

@@ -1,0 +1,14 @@
+# Android Auto as upstream has it (aa/, unmodified): the package (docs/PACKAGES.md) around its own installer, which is
+# the stick's AAP/install.sh as aa/installer/copie_scr.plain.sh is. That installer reads the stick's AAP/ and its root
+# (AAHU.CRT, AAHU.KEY, geom.txt ...), writes its progress to /tmp/aap_progress and restarts the CIC itself when it
+# changed something. tools/build_stick.py fills in its version (AAP_VERSION) and the builds of its own
+# aa/src/plugin/iba_profiles.h.
+id=aa
+name=Android Auto
+version=@VERSION@
+plugin=AAP/AAPlugin.so
+hdd=/mnt/hbdebug/aap
+logs=/mnt/hbdebug/aap/logs AALOGS
+builds=@BUILDS@
+reboot=self
+progress=/tmp/aap_progress

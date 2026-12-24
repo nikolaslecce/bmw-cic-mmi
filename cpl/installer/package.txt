@@ -1,0 +1,10 @@
+# The CarPlay package (docs/PACKAGES.md). cpl/tools/build.py puts it in the stick's CPL/, with CPL_VERSION.
+id=cpl
+name=CarPlay
+version=@VERSION@
+plugin=CPL/CPPlugin.so
+hdd=/mnt/hbdebug/cpl
+logs=/mnt/hbdebug/cpl/logs CPLOGS sys
+set=CPLSET
+builds=known
+reboot=defer

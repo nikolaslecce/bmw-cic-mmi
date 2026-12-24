@@ -1,27 +1,25 @@
 /* instmenu: the install stick's menu and progress screen for the CIC, run by the stick's
  * copie_scr.sh beside HmiMain. Nothing of it is installed.
  *
- *   instmenu [cpl] [aa] [has-cpl] [has-aa]
- *                         the menu: "CIC MMI", under it the stick's version and whether the CIC
- *                         supports the plugins (codingtool reads REMOTE_HMI aktiv; read only),
- *                         and the running HmiMain is a build CarPlay has a profile for (instmenu_build.h;
- *                         else the menu is only Extract FS0 and Close, under "CIC Unsupported"),
- *                         then Install both (when the stick carries both plugins; Update both
- *                         when both are installed), Install CarPlay, Install Android Auto (cpl,
- *                         aa: what the stick carries; Update ... for one that is installed),
- *                         Uninstall CarPlay, Uninstall Android Auto (has-cpl, has-aa: what is
- *                         installed on the CIC; each asks once more), Config, Close. Config:
- *                         Auto-open, nosvs.on and Drive side (LHD/RHD) toggles (CarPlay installed or on the
- *                         stick: before the first install only the stick's CPLSET/ is set),
- *                         Extract FS0 (raw copy of the CIC's flash to CICVER/, no restart), Back.
+ *   instmenu              the menu, for the packages in /tmp/inst_pkgs (the launcher's list, instmenu_pkg.h):
+ *                         "CIC MMI", under it the stick's version and whether the CIC supports the plugins
+ *                         (codingtool reads REMOTE_HMI aktiv; read only) and the menu has a profile for the
+ *                         running HmiMain build (instmenu_build.h; else the menu is only Extract FS0 and Close,
+ *                         under "CIC Unsupported"), then Install all (two or more of the stick's packages are for
+ *                         this CIC; Update all when all of them are installed), Install or Update <name> for each
+ *                         of the stick's packages (one whose builds do not name this HmiMain's: "<name>: not for
+ *                         this CIC"), Uninstall <name> for each installed one (each asks once more; one row
+ *                         "Uninstall..." opening their list when they do not all fit), Config, Close. Config: the
+ *                         switches of each package on the CIC or the stick (its settings.txt; not installed yet:
+ *                         only the stick's settings folder is set), Extract FS0 (raw copy of the CIC's flash to
+ *                         CICVER/, no restart), Back.
  *                         Close after a toggle that changed the CIC asks Restart now (/tmp/inst_reboot: the launcher
- *                         restarts the CIC) or Later. Every text on the screen but the bottom left line:
- *                         instmenu_text.h.
- *                         The choice goes to
- *                         /tmp/inst_choice ("both", "cpl", "aa", "uncpl", "unaa", "cancel", or
- *                         "none <code>" when there is no menu), then the progress of /tmp/inst_progress is shown until
- *                         it says it is done. Bottom right of the menus: the launcher's copy of the
- *                         plugins' logs to the stick (/tmp/inst_logs).
+ *                         restarts the CIC) or Later. Every text on the screen but the bottom left line, the
+ *                         packages' names and their switches' labels: instmenu_text.h.
+ *                         The choice goes to /tmp/inst_choice ("install <id> ...", "uninstall <id>", "cancel", or
+ *                         "none <code>" when there is no menu), then the progress of /tmp/inst_progress is shown
+ *                         until it says it is done. Bottom right of the menus: the launcher's copy of the
+ *                         packages' logs to the stick (/tmp/inst_logs).
  *   instmenu restore      gives HmiMain the knob back from /tmp/instmenu.state (the launcher
  *                         runs it after the menu, in case the menu could not).
  *
@@ -38,12 +36,13 @@
  *
  * Threads: the menu and the screen (main), the knob (sampler_main: its changes are queued, so a
  * press is not lost while the menu is held up) and the stick (stick_main: the log and the look
- * whether the stick is there, which can take seconds while the plugins' logs are copied to it).
+ * whether the stick is there, which can take seconds while the packages' logs are copied to it).
  *
  * Log: /fs/usb0/INSTMENU.TXT (appended: a cancelled menu and the install's own run both stay). */
 #include "instmenu_core.h"
 #include "instmenu_build.h"
 #include "instmenu_cic.h"
+#include "instmenu_pkg.h"
 #include "instmenu_text.h"
 #include <devctl.h>
 #include <dirent.h>
@@ -101,14 +100,13 @@ extern int lmgrShowDisplayables(int *cids, int n, int display);
 #define USB "/fs/usb0"
 #define PAYDIR USB "/INSTMENU"
 #define LOGF USB "/INSTMENU.TXT"
+#define PKGSF "/tmp/inst_pkgs"
 #define CHOICE "/tmp/inst_choice"
 #define PROGRESS "/tmp/inst_progress"
 #define STATEF "/tmp/instmenu.state"
 #define LOGSTATUS "/tmp/inst_logs"
 #define REBOOTF "/tmp/inst_reboot"
 #define CICVER USB "/CICVER"
-#define CPL_DIR "/mnt/hbdebug/cpl"
-#define STICK_CPLSET USB "/CPLSET"
 #define FS0_DEV "/dev/fs0"
 #ifndef IM_VERSION /* the stick's version, given by the build */
 #error "IM_VERSION not defined: build with -DIM_VERSION='\"YYYY.M.D\"'"
@@ -912,7 +910,11 @@ static int extract_fs0(knob_t *k, unsigned long *check0) {
 
 /* ---- the menu and the progress ---- */
 
-typedef struct { const char *label, *code; } item;
+typedef struct {
+    char label[48];
+    const char *code;
+    int arg; /* the package or the switch a row is for */
+} item;
 
 static void menu_screen(screen *s, const char *title, const item *it, int n) {
     int i, logs = s->logs, logs_n = s->logs_n, spin = s->spin;
@@ -926,7 +928,38 @@ static void menu_screen(screen *s, const char *title, const item *it, int n) {
     s->spin = spin;
 }
 
-/* ---- Config: CarPlay's switches ---- */
+/* A row: fmt with s in it (fmt "%s" for a plain text). Returns n + 1, or n when the menu has no room for it. */
+static int item_add(item *it, int n, const char *code, int arg, const char *fmt, const char *s) {
+    if (n >= IM_MAX_ITEMS) {
+        say("ERROR menu: no room for a row %s", s);
+        return n;
+    }
+    snprintf(it[n].label, sizeof it[n].label, fmt, s);
+    it[n].code = code;
+    it[n].arg = arg;
+    return n + 1;
+}
+
+/* The rows' codes besides "config", "cancel", "fs0", "back", "restart" and "later"; arg is the package or switch. */
+#define C_ALL "all"
+#define C_INSTALL "install"
+#define C_UNSUPPORTED "unsupported"
+#define C_ASK "ask"
+#define C_UNINSTALL "uninstall"
+#define C_UNLIST "unlist"
+#define C_SWITCH "switch"
+
+/* ---- the packages (instmenu_pkg.h), from the launcher's list ---- */
+
+static im_pkg g_pkg[IM_MAX_PKGS];
+static int g_npkg;
+static im_switch g_sw[IM_MAX_SWITCHES];
+static int g_nsw;
+static const char *g_build; /* the running HmiMain's profile name, 0 while the menu has none for it */
+
+static int pkg_ok(int i) { return im_pkg_supported(&g_pkg[i], g_build); }
+
+/* ---- Config: the packages' switches ---- */
 
 static void cic_log_cb(void *ctx, const char *msg) {
     (void)ctx;
@@ -936,8 +969,6 @@ static void cic_log_cb(void *ctx, const char *msg) {
 static void cic_env_init(im_cic_env *env) {
     memset(env, 0, sizeof *env);
     env->codingtool_path = "/opt/bin/codingtool";
-    env->cpl_dir = CPL_DIR;
-    env->stick_cplset = STICK_CPLSET;
     env->popen_fn = popen;
     env->pclose_fn = pclose;
     env->log_fn = cic_log_cb;
@@ -958,22 +989,28 @@ static int mark_reboot(void) {
     return 0;
 }
 
-/* stick_cpl: the stick carries CarPlay. Its switches are offered when CarPlay is on the CIC or about to be: before the
- * first install they are set on the stick, and that install takes them. */
-static void config_menu_build(const im_cic_env *env, int stick_cpl, item *cfg, int *ncfg, screen *s) {
-    im_cpl_info info;
-    int n = 0;
-    im_cpl_read_info(env, &info);
-    if (info.on_cic || stick_cpl) {
-        cfg[n].label = info.autoopen_on ? T_AUTOOPEN_ON : T_AUTOOPEN_OFF;
-        cfg[n++].code = "autoopen";
-        cfg[n].label = info.nosvs_on ? T_NOSVS_ON : T_NOSVS_OFF;
-        cfg[n++].code = "nosvs";
-        cfg[n].label = info.rhd ? T_DRIVE_RHD : T_DRIVE_LHD;
-        cfg[n++].code = "drive";
+/* A package's switches are offered while it is on the CIC (its HDD folder there: they are read and written there) or on
+ * the stick (before its first install they are set in its settings folder there, and that install takes them). */
+static int sw_where(const im_switch *sw, const char **dir, int *on_cic) {
+    const im_pkg *p = &g_pkg[sw->pkg];
+    *on_cic = im_dir_there(p->hdd);
+    *dir = *on_cic ? p->hdd : p->set;
+    return *on_cic || (p->on_stick && p->set[0]);
+}
+
+static void config_menu_build(item *cfg, int *ncfg, screen *s) {
+    int i, n = 0, on_cic;
+    const char *dir;
+    for (i = 0; i < g_nsw; i++) {
+        if (!sw_where(&g_sw[i], &dir, &on_cic)) continue;
+        if (n >= IM_MAX_ITEMS - 2) { say("ERROR Config: room for %d switches only", IM_MAX_ITEMS - 2); break; }
+        im_sw_row(&g_sw[i], im_sw_value(&g_sw[i], dir, on_cic), cfg[n].label, sizeof cfg[n].label);
+        cfg[n].code = C_SWITCH;
+        cfg[n].arg = i;
+        n++;
     }
-    cfg[n].label = T_EXTRACT_FS0; cfg[n++].code = "fs0";
-    cfg[n].label = T_BACK;        cfg[n++].code = "back";
+    n = item_add(cfg, n, "fs0", 0, "%s", T_EXTRACT_FS0);
+    n = item_add(cfg, n, "back", 0, "%s", T_BACK);
     *ncfg = n;
     menu_screen(s, T_CONFIG, cfg, n);
 }
@@ -993,48 +1030,19 @@ static void toggle_failed(knob_t *k, unsigned long *check0, const char *name, co
 }
 
 /* What a toggle changed. */
-enum { TOGGLE_FAILED = 0, TOGGLE_STICK = 1 /* only the stick: CarPlay's install takes it */,
+enum { TOGGLE_FAILED = 0, TOGGLE_STICK = 1 /* only the stick: the package's install takes it */,
        TOGGLE_CIC = 2 /* the CIC (and the stick): a restart applies it */ };
 
-/* Auto-open on or off: its row in Config shows the new state. TOGGLE_*. */
-static int run_autoopen_toggle(knob_t *k, unsigned long *check0) {
+/* Switch i turned over: its row in Config shows the new state. TOGGLE_*. */
+static int run_switch_toggle(knob_t *k, unsigned long *check0, int i) {
+    const im_switch *sw = &g_sw[i];
     im_cic_env env;
-    const char *code = "", *why = "";
-    int new_state = 0, on_cic;
+    const char *code = "", *why = "", *dir;
+    int on_cic;
     cic_env_init(&env);
-    on_cic = im_cpl_on_cic(&env);
-    if (im_autoopen_toggle(&env, &new_state, &code, &why) != 0) {
-        toggle_failed(k, check0, T_AUTOOPEN, code, why);
-        return TOGGLE_FAILED;
-    }
-    sync();
-    return on_cic ? TOGGLE_CIC : TOGGLE_STICK;
-}
-
-/* A CarPlay switch file on and off (nosvs.on): its row in Config shows the new state. TOGGLE_*. */
-static int run_switch_toggle(knob_t *k, unsigned long *check0, const im_cpl_switch *sw) {
-    im_cic_env env;
-    const char *code = "", *why = "";
-    int new_state = 0, on_cic;
-    cic_env_init(&env);
-    on_cic = im_cpl_on_cic(&env);
-    if (im_cpl_switch_toggle(&env, sw, &new_state, &code, &why) != 0) {
-        toggle_failed(k, check0, sw->name, code, why);
-        return TOGGLE_FAILED;
-    }
-    sync();
-    return on_cic ? TOGGLE_CIC : TOGGLE_STICK;
-}
-
-/* LHD and RHD: its row in Config shows the new side. CarPlay reads it at the next Connect. TOGGLE_*. */
-static int run_drive_toggle(knob_t *k, unsigned long *check0) {
-    im_cic_env env;
-    const char *code = "", *why = "";
-    int new_rhd = 0, on_cic;
-    cic_env_init(&env);
-    on_cic = im_cpl_on_cic(&env);
-    if (im_drive_toggle(&env, &new_rhd, &code, &why) != 0) {
-        toggle_failed(k, check0, T_DRIVE, code, why);
+    sw_where(sw, &dir, &on_cic);
+    if (im_sw_toggle(&env, sw, &g_pkg[sw->pkg], on_cic, &code, &why) != 0) {
+        toggle_failed(k, check0, sw->label, code, why);
         return TOGGLE_FAILED;
     }
     sync();
@@ -1043,40 +1051,81 @@ static int run_drive_toggle(knob_t *k, unsigned long *check0) {
 
 /* Close after a switch on the CIC was changed: the switches apply from the next CIC start. */
 static int restart_menu_build(item *it, screen *s) {
-    it[0].label = T_RESTART_NOW;   it[0].code = "restart";
-    it[1].label = T_RESTART_LATER; it[1].code = "later";
-    menu_screen(s, T_RESTART_TITLE, it, 2);
-    return 2;
-}
-
-/* Uninstall asks once more, Back first: it takes the plugin's settings and pairing with it. */
-static int uninstall_menu_build(const char *code, item *it, screen *s) {
-    int cpl = !strcmp(code, "ask-uncpl");
-    it[0].label = T_BACK;      it[0].code = "back";
-    it[1].label = T_UNINSTALL; it[1].code = cpl ? "uncpl" : "unaa";
-    menu_screen(s, cpl ? T_UNINSTALL_CPL : T_UNINSTALL_AA, it, 2);
-    return 2;
-}
-
-/* cpl, aa: on the stick; inst_cpl, inst_aa: installed on the CIC. Returns the number of items. */
-static int main_menu_build(int cpl, int aa, int inst_cpl, int inst_aa, item *it) {
-    int n = 0;
-    if (cpl && aa) { it[n].label = inst_cpl && inst_aa ? T_UPDATE_BOTH : T_INSTALL_BOTH; it[n++].code = "both"; }
-    if (cpl) { it[n].label = inst_cpl ? T_UPDATE_CPL : T_INSTALL_CPL; it[n++].code = "cpl"; }
-    if (aa) { it[n].label = inst_aa ? T_UPDATE_AA : T_INSTALL_AA; it[n++].code = "aa"; }
-    if (inst_cpl) { it[n].label = T_UNINSTALL_CPL; it[n++].code = "ask-uncpl"; }
-    if (inst_aa) { it[n].label = T_UNINSTALL_AA; it[n++].code = "ask-unaa"; }
-    it[n].label = T_CONFIG; it[n++].code = "config";
-    it[n].label = T_CLOSE; it[n++].code = "cancel";
+    int n = item_add(it, 0, "restart", 0, "%s", T_RESTART_NOW);
+    n = item_add(it, n, "later", 0, "%s", T_RESTART_LATER);
+    menu_screen(s, T_RESTART_TITLE, it, n);
     return n;
 }
 
-/* The main menu on a HmiMain build CarPlay has no profile for: nothing to install, the flash can be copied for one. */
+/* Uninstall asks once more, Back first: it takes the package's settings and pairing with it. */
+static int uninstall_menu_build(int i, item *it, screen *s) {
+    char title[48];
+    int n = item_add(it, 0, "back", 0, "%s", T_BACK);
+    n = item_add(it, n, C_UNINSTALL, i, "%s", T_UNINSTALL);
+    snprintf(title, sizeof title, T_UNINSTALL_PKG, g_pkg[i].name);
+    menu_screen(s, title, it, n);
+    return n;
+}
+
+/* The installed packages, each asking once more, when their rows do not fit the main menu. */
+static int uninstall_list_build(item *it, screen *s) {
+    int i, n = 0;
+    for (i = 0; i < g_npkg && n < IM_MAX_ITEMS - 1; i++)
+        if (g_pkg[i].installed) n = item_add(it, n, C_ASK, i, T_UNINSTALL_PKG, g_pkg[i].name);
+    n = item_add(it, n, "back", 0, "%s", T_BACK);
+    menu_screen(s, T_UNINSTALL, it, n);
+    return n;
+}
+
+/* Install all (Update all) when two or more of the stick's packages are for this CIC; each of the stick's packages;
+ * Uninstall for each installed one (one row opening their list when they do not all fit); Config; Close. Returns the
+ * number of rows. */
+static int main_menu_build(item *it) {
+    int i, n = 0, ok = 0, all_in = 1, on_stick = 0, inst = 0, room = IM_MAX_ITEMS - 2; /* Config and Close always */
+    for (i = 0; i < g_npkg; i++) {
+        if (g_pkg[i].on_stick) on_stick++;
+        if (g_pkg[i].on_stick && pkg_ok(i)) {
+            ok++;
+            if (!g_pkg[i].installed) all_in = 0;
+        }
+        if (g_pkg[i].installed) inst++;
+    }
+    if (ok > 1) n = item_add(it, n, C_ALL, 0, "%s", all_in ? T_UPDATE_ALL : T_INSTALL_ALL);
+    for (i = 0; i < g_npkg; i++) {
+        if (!g_pkg[i].on_stick) continue;
+        if (n >= room) { say("ERROR main menu: no room for %s", g_pkg[i].name); continue; }
+        if (!pkg_ok(i)) n = item_add(it, n, C_UNSUPPORTED, i, T_NOT_FOR_CIC, g_pkg[i].name);
+        else n = item_add(it, n, C_INSTALL, i, g_pkg[i].installed ? T_UPDATE_PKG : T_INSTALL_PKG, g_pkg[i].name);
+    }
+    if (inst && n + inst > room) {
+        if (n < room) n = item_add(it, n, C_UNLIST, 0, "%s", T_UNINSTALL_LIST);
+    } else
+        for (i = 0; i < g_npkg; i++)
+            if (g_pkg[i].installed) n = item_add(it, n, C_ASK, i, T_UNINSTALL_PKG, g_pkg[i].name);
+    n = item_add(it, n, "config", 0, "%s", T_CONFIG);
+    n = item_add(it, n, "cancel", 0, "%s", T_CLOSE);
+    say("main menu: %d packages on the stick (%d for this CIC), %d installed", on_stick, ok, inst);
+    return n;
+}
+
+/* A package not for this CIC was chosen: why, for a few seconds. */
+static void not_for_cic(knob_t *k, unsigned long *check0, int i) {
+    screen s;
+    say("%s: not for this CIC (its builds: %s; HmiMain %s)", g_pkg[i].id, g_pkg[i].builds, g_build ? g_build : "?");
+    memset(&s, 0, sizeof s);
+    s.kind = SCR_MSG;
+    s.err = 1;
+    im_copy(s.title, g_pkg[i].name, sizeof s.title);
+    strcpy(s.line1, T_NOT_FOR_CIC_LINE);
+    snprintf(s.line2, sizeof s.line2, T_NOT_FOR_CIC_WHY, g_build ? g_build : "?");
+    show(&s);
+    hold_muted(k, check0, 4);
+}
+
+/* The main menu on a HmiMain build the menu has no profile for: nothing to install, the flash can be copied for one. */
 static int unsupported_menu_build(item *it) {
-    int n = 0;
-    it[n].label = T_EXTRACT_FS0; it[n++].code = "fs0";
-    it[n].label = T_CLOSE;       it[n++].code = "cancel";
-    return n;
+    int n = item_add(it, 0, "fs0", 0, "%s", T_EXTRACT_FS0);
+    return item_add(it, n, "cancel", 0, "%s", T_CLOSE);
 }
 
 /* The main menu: the title, and below it the stick's version and whether the CIC supports the plugins
@@ -1086,8 +1135,27 @@ static void main_menu_screen(screen *s, const item *it, int n, int support) {
     snprintf(s->sub, sizeof s->sub, "%s - %s", T_VERSION, im_support_text(support));
 }
 
-static int run(int has_cpl, int has_aa, int inst_cpl, int inst_aa) {
-    item mainv[IM_MAX_ITEMS], cfgv[IM_MAX_ITEMS], askv[2], rsv[2];
+/* What the launcher is told for a row that ends the menu: "install <id> ...", "uninstall <id>", or its own code. */
+static void choice_of(const item *row, char *out, unsigned n, int *updating) {
+    int i;
+    *updating = 1;
+    if (!strcmp(row->code, C_ALL)) {
+        snprintf(out, n, "install");
+        for (i = 0; i < g_npkg; i++)
+            if (g_pkg[i].on_stick && pkg_ok(i) && strlen(out) + strlen(g_pkg[i].id) + 2 < n) {
+                strcat(out, " ");
+                strcat(out, g_pkg[i].id);
+                if (!g_pkg[i].installed) *updating = 0;
+            }
+    } else if (!strcmp(row->code, C_INSTALL)) {
+        snprintf(out, n, "install %s", g_pkg[row->arg].id);
+        *updating = g_pkg[row->arg].installed;
+    } else if (!strcmp(row->code, C_UNINSTALL)) snprintf(out, n, "uninstall %s", g_pkg[row->arg].id);
+    else snprintf(out, n, "%s", row->code);
+}
+
+static int run(void) {
+    item mainv[IM_MAX_ITEMS], cfgv[IM_MAX_ITEMS], listv[IM_MAX_ITEMS], askv[2], rsv[2];
     const item *items;
     int nmain = 0, ncfg = 0, n, pid, rc, i, done = 0, redraw, changed = 0, restart = 0, support, toggled;
     im_u32 base = 0;
@@ -1105,8 +1173,6 @@ static int run(int has_cpl, int has_aa, int inst_cpl, int inst_aa) {
 
     cic_env_init(&cenv);
 
-    nmain = main_menu_build(has_cpl, has_aa, inst_cpl, inst_aa, mainv);
-
     memset(&k, 0, sizeof k);
     message(T_TITLE, T_LOADING, "", 0);
     support = im_remote_hmi_support(&cenv);
@@ -1123,9 +1189,12 @@ static int run(int has_cpl, int has_aa, int inst_cpl, int inst_aa) {
         return give_up("instmenu.hmi.no_access", T_HMI_NO_ACCESS);
     }
     k.io.ctx = &k.fd; k.io.rd = as_rd; k.io.wr = as_wr;
-    if ((prof = im_build_profile(&k.io)) != 0) say("build: CarPlay's HmiMain profile %s", prof->name);
-    else {
-        say("build: CarPlay has no profile for this HmiMain: only Extract FS0 and Close");
+    if ((prof = im_build_profile(&k.io)) != 0) {
+        say("build: HmiMain profile %s", prof->name);
+        g_build = prof->name;
+        nmain = main_menu_build(mainv);
+    } else {
+        say("build: no profile for this HmiMain: only Extract FS0 and Close");
         support = IM_SUPPORT_NO;
         nmain = unsupported_menu_build(mainv);
     }
@@ -1212,36 +1281,30 @@ static int run(int has_cpl, int has_aa, int inst_cpl, int inst_aa) {
             int keep_sel = 0;
             say("chosen: %s", items[m.sel].label);
             if (!strcmp(code, "config")) {
-                config_menu_build(&cenv, has_cpl, cfgv, &ncfg, &s);
+                config_menu_build(cfgv, &ncfg, &s);
                 items = cfgv;
                 n = ncfg;
-            } else if (!strncmp(code, "ask-", 4)) {
-                n = uninstall_menu_build(code, askv, &s);
+            } else if (!strcmp(code, C_ASK)) {
+                n = uninstall_menu_build(items[m.sel].arg, askv, &s);
                 items = askv;
+            } else if (!strcmp(code, C_UNLIST)) {
+                n = uninstall_list_build(listv, &s);
+                items = listv;
+            } else if (!strcmp(code, C_UNSUPPORTED)) {
+                keep_sel = m.sel;
+                not_for_cic(&k, &check0, items[m.sel].arg);
+                items = mainv;
+                n = nmain;
+                main_menu_screen(&s, items, n, support);
+                idle0 = now_ms();
             } else if (!strcmp(code, "cancel") && changed == TOGGLE_CIC && items != rsv) {
                 n = restart_menu_build(rsv, &s);
                 items = rsv;
-            } else if (!strcmp(code, "autoopen")) {
+            } else if (!strcmp(code, C_SWITCH)) {
                 keep_sel = m.sel;
-                toggled = run_autoopen_toggle(&k, &check0);
+                toggled = run_switch_toggle(&k, &check0, items[m.sel].arg);
                 if (toggled > changed) changed = toggled;
-                config_menu_build(&cenv, has_cpl, cfgv, &ncfg, &s);
-                items = cfgv;
-                n = ncfg;
-                idle0 = now_ms();
-            } else if (!strcmp(code, "nosvs")) {
-                keep_sel = m.sel;
-                toggled = run_switch_toggle(&k, &check0, &im_sw_nosvs);
-                if (toggled > changed) changed = toggled;
-                config_menu_build(&cenv, has_cpl, cfgv, &ncfg, &s);
-                items = cfgv;
-                n = ncfg;
-                idle0 = now_ms();
-            } else if (!strcmp(code, "drive")) {
-                keep_sel = m.sel;
-                toggled = run_drive_toggle(&k, &check0);
-                if (toggled > changed) changed = toggled;
-                config_menu_build(&cenv, has_cpl, cfgv, &ncfg, &s);
+                config_menu_build(cfgv, &ncfg, &s);
                 items = cfgv;
                 n = ncfg;
                 idle0 = now_ms();
@@ -1252,25 +1315,23 @@ static int run(int has_cpl, int has_aa, int inst_cpl, int inst_aa) {
                 main_menu_screen(&s, items, n, support);
                 idle0 = now_ms();
             } else {
+                char choice[160];
+                int updating = 0;
                 if (!strcmp(code, "restart") || !strcmp(code, "later")) {
                     restart = !strcmp(code, "restart") && mark_reboot() == 0;
                     say("switches changed: %s", restart ? "restart now" : "restart later");
-                    code = "cancel";
-                }
-                if (write_choice(code) != 0) { /* the launcher would wait, and the screen with it */
+                    strcpy(choice, "cancel");
+                } else choice_of(&items[m.sel], choice, sizeof choice, &updating);
+                if (write_choice(choice) != 0) { /* the launcher would wait, and the screen with it */
                     sampler_end(&smp);
                     close(sfd);
                     unmute_all(&k.io, k.c, k.n);
                     close(k.fd);
                     return give_up("instmenu.choice.write_failed", T_CANNOT_START);
                 }
-                done = strcmp(code, "cancel") ? 2 : 1;
-                if (!strncmp(code, "un", 2)) { doing = T_UNINSTALLING; failed = T_UNINSTALL_FAILED; }
-                else if ((!strcmp(code, "cpl") && inst_cpl) || (!strcmp(code, "aa") && inst_aa) ||
-                         (!strcmp(code, "both") && inst_cpl && inst_aa)) {
-                    doing = T_UPDATING;
-                    failed = T_UPDATE_FAILED;
-                }
+                done = strcmp(choice, "cancel") ? 2 : 1;
+                if (!strncmp(choice, "uninstall", 9)) { doing = T_UNINSTALLING; failed = T_UNINSTALL_FAILED; }
+                else if (!strncmp(choice, "install", 7) && updating) { doing = T_UPDATING; failed = T_UPDATE_FAILED; }
                 break;
             }
             im_menu_init(&m, n);
@@ -1354,8 +1415,9 @@ static int run(int has_cpl, int has_aa, int inst_cpl, int inst_aa) {
 }
 
 int main(int argc, char **argv) {
-    int i, has_cpl = 0, has_aa = 0, inst_cpl = 0, inst_aa = 0, rc, prc;
+    int i, nstick = 0, rc, prc;
     struct sched_param sp;
+    im_cic_env env;
     g_log = fopen(LOGF, "a");
     say("=== instmenu %s", argc > 1 ? argv[1] : "");
     if (argc == 2 && !strcmp(argv[1], "restore")) {
@@ -1363,14 +1425,15 @@ int main(int argc, char **argv) {
         if (g_log) fclose(g_log);
         return rc;
     }
-    for (i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "cpl")) has_cpl = 1;
-        else if (!strcmp(argv[i], "aa")) has_aa = 1;
-        else if (!strcmp(argv[i], "has-cpl")) inst_cpl = 1;
-        else if (!strcmp(argv[i], "has-aa")) inst_aa = 1;
-        else { say("ERROR unknown argument %s", argv[i]); write_choice("none instmenu.usage"); return 2; }
+    if (argc > 1) { say("ERROR unknown argument %s", argv[1]); write_choice("none instmenu.usage"); return 2; }
+    cic_env_init(&env);
+    g_npkg = im_pkgs_read(&env, PKGSF, g_pkg, IM_MAX_PKGS);
+    for (i = 0; i < g_npkg; i++) {
+        if (g_pkg[i].on_stick) nstick++;
+        g_nsw += im_switches_read(&env, g_pkg[i].settings, i, g_sw + g_nsw, IM_MAX_SWITCHES - g_nsw);
     }
-    if (!has_cpl && !has_aa) { say("ERROR nothing to offer"); write_choice("none instmenu.usage"); return 2; }
+    say("%d packages, %d on the stick, %d switches", g_npkg, nstick, g_nsw);
+    if (!nstick) { say("ERROR nothing to offer"); write_choice("none instmenu.no_packages"); return 2; }
     {
         char ft[FOOT_LEN + 1];
         if (foot(ft) != 0) { say("ERROR instmenu.screen.failed"); write_choice("none instmenu.screen.failed"); return 2; }
@@ -1390,7 +1453,7 @@ int main(int argc, char **argv) {
         stick_end();
         return 2;
     }
-    rc = run(has_cpl, has_aa, inst_cpl, inst_aa);
+    rc = run();
     screen_close();
     say("exit %d", rc);
     stick_end();

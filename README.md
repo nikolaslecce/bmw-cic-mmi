@@ -1,8 +1,8 @@
 # bmw-cic-mmi: Android Auto and CarPlay for the BMW CIC head unit
 
-Two plugins for the BMW CIC HIGH head unit, each installed by its own USB stick or both from one stick with an
-on-screen menu, and the libraries they share.
-Each plugin's README says how to build it.
+Two plugins for the BMW CIC HIGH head unit, installed, updated and removed from one USB stick with an on-screen menu,
+and the libraries they share. Each is a package of that stick ([`docs/PACKAGES.md`](docs/PACKAGES.md));
+`python3 tools/build_stick.py` builds the stick, and each plugin's README says what its build needs.
 
 > [!IMPORTANT]
 > **Before opening an issue, read the [FAQ](FAQ.md).**
@@ -13,7 +13,7 @@ Each plugin's README says how to build it.
 | [`cpl/`](cpl/README.md)               | CPPlugin: Apple CarPlay                                 |
 | [`com/c64avc/`](com/c64avc/README.md) | H.264 High-profile decoder blob for the CIC's DM642 DSP |
 | `com/wireless/realtek/`               | Realtek's RTL8821CU Wi-Fi and Bluetooth firmware        |
-| [`com/instmenu/`](com/instmenu/README.md) | One stick for both plugins, chosen with the iDrive knob |
+| [`com/instmenu/`](com/instmenu/README.md) | The install stick: its packages chosen with the iDrive knob |
 
 Clone with `--recurse-submodules` (or run `git submodule update --init --recursive` after a plain clone).
 

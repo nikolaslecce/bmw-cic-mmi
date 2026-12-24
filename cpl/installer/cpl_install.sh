@@ -1,7 +1,8 @@
-# CPPlugin (CarPlay) installer, sourced by the stick's copie_scr.sh. It shares that script's shell: $USB, $PLUG,
-# $V (dspload, for byte compares and the DSP image), inst (copy if different, verify, atomic rename), flush and
-# CHANGED (1 when anything was installed; copie_scr.sh then reboots once). An error stops the rest of this part
-# (CPL_INSTALL_STOPPED, CPL_FAILED=1). prog "<pct> <text>" reports each step (copie_scr.sh's: the install menu's bar).
+# CPPlugin (CarPlay) installer, sourced by the package's install.sh (on the stick: CPL/cpl_install.sh). It shares that
+# script's shell: $USB, $PAY (the stick's CPL/), $PLUG, $V (dspload, for byte compares and the DSP image), inst (copy if
+# different, verify, atomic rename), flush and CHANGED (1 when anything was installed; install.sh then asks the
+# launcher for the one restart). An error stops the rest of this part (CPL_INSTALL_STOPPED, CPL_FAILED=1).
+# prog "<pct> <text>" reports each step (install.sh's: the install menu's bar).
 #
 #   HDD   /mnt/hbdebug/cpl         : auxsrc, libcicplay.so, mfi/certificate.p7b + identity.pk8 (from the stick's MFI/)
 #   HDD   /mnt/hbdebug/cpl/icons   : OEM exit icon PNGs + optional label.txt (from the stick's ICONS/, if present)
@@ -117,7 +118,7 @@ cpl_icons() {
 }
 
 cpl_install() {
-    CPAY="$USB/CPL"
+    CPAY="$PAY"
     CDIR=/mnt/hbdebug/cpl
     CTARGET="$PLUG/CPL"
     [ -d "$CPAY" ] || {
@@ -126,7 +127,7 @@ cpl_install() {
     }
 
     prog "5 SAVING LOGS"
-    if [ -n "$CPL_SKIP_LOGS" ]; then
+    if [ -n "$PKG_SKIP_LOGS" ]; then
         echo "LOGS_SKIPPED (the install menu copied them)"
     else
         cpl_logs

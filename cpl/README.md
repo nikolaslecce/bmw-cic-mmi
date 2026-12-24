@@ -1,7 +1,8 @@
 # cpl: CarPlay for the BMW CIC
 
 CPPlugin and libcicplay: wired and wireless Apple CarPlay on the CIC HIGH head unit (QNX 6.3.2, SH4), with its
-installer and the stick's settings. It is installed by its own USB stick and leaves Android Auto (`../aa/`) alone.
+installer and the stick's settings. It is a package of the install stick (`../com/instmenu/`, `../docs/PACKAGES.md`)
+and leaves Android Auto (`../aa/`) alone.
 
 ## Getting the sources
 
@@ -28,12 +29,15 @@ From the repository's root:
 python3 cpl/tools/make_oem_icon.py --out /path/to/icons      # once: the CarPlay OEM exit icons
 QNX_HOST=... QNX_TARGET=... TI_CGT=... DSP_BUILD=/path/to/dsp-build \
 MFI_DIR=/path/to/mfi ICONS_DIR=/path/to/icons \
-    python3 cpl/tools/build.py --out /path/to/out
+    python3 tools/build_stick.py --out /path/to/out
 ```
 
-The stick is `out/usb/` (copy its contents to the root of a FAT32 stick); `out/cic_cpl-<version>.zip` is the same
-without the MFi identity, and `out/cic_cpl-recovery.zip` is a stick that uninstalls CarPlay. `--no-blob` builds
-without the DSP decoder blobs (the TI tools are then not needed).
+The stick is `out/usb/` (copy its contents to the root of a FAT32 stick): the install menu with CarPlay and Android
+Auto (`--packages cpl` for CarPlay alone). `out/cic_mmi-<version>.zip` is the same without the MFi identity. It runs
+`cpl/tools/build.py`, which builds CarPlay's part of the stick (`CPL/`, `CPLSET/`, `ICONS/`, `MFI/`) into
+`out/cpl/usb/`. `--no-blob` builds without the DSP decoder blobs (the TI tools are then not needed). To take CarPlay off
+a CIC whose HmiMain no longer starts, put `REMOVE.TXT` with the line `cpl` on the stick
+([`com/instmenu`](../com/instmenu/README.md#without-the-menu-removetxt)).
 
 ## Supported HmiMain builds
 
@@ -253,7 +257,7 @@ records the CIC's language number (`mmi.language=`).
 
 ## Android Auto on the same CIC
 
-CarPlay and Android Auto (`../aa/`, installed by its own stick) can be used one after the other without a CIC reboot.
+CarPlay and Android Auto (`../aa/`, a package of the same stick) can be used one after the other without a CIC reboot.
 Only CarPlay does anything for this; Android Auto is used as it is. Each plugin links its own patched DSP image over
 the car's `dvd_dm642.bin` (a link in RAM, `dspload on`), and both hook the same steering-wheel keys.
 

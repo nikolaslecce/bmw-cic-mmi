@@ -439,7 +439,7 @@ static int im_unmute(const im_io *io, im_ctrl *c) {
 
 /* ---- the menu ---- */
 
-#define IM_MAX_ITEMS 8
+#define IM_MAX_ITEMS 9 /* rows of a menu: 9 fit the 480 lines of the screen at the smallest row height (instmenu.c) */
 #define IM_RESYNC_STEPS 50 /* a bigger jump is the controller restarting its count, not a turn */
 
 typedef struct {
