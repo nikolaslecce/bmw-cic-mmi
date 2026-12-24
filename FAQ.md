@@ -63,8 +63,8 @@ not in a folder. Plug it in once the CIC has fully started.
 
 ### How do I update to a new release?
 
-Put the new release on the stick the same way and plug it in again. The CarPlay installer replaces only what changed,
-and you can leave `MFI/` out: the identity installed the first time is kept.
+Put the new release on the stick the same way, plug it in again and choose **Update**. Each installer replaces only
+what changed, and you can leave `MFI/` out: the identity installed the first time is kept.
 
 ## CarPlay
 
