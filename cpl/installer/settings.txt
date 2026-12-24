@@ -1,0 +1,9 @@
+# CarPlay's switches in the install menu's Config (docs/PACKAGES.md, settings.txt). Each is a file in
+# /mnt/hbdebug/cpl, mirrored in the stick's CPLSET/ so the next install keeps it (cpl_install.sh: cpl_switches).
+# Auto-open: CarPlay is off while autostart.off is there, and while autostart.run (an automatic start the last CIC run
+# did not finish) is; turning it on also removes autostart.retry (one such start already tried again).
+#
+# file        | kind | label      | values      | also          | clears
+autostart.off | off  | Auto-open  |             | autostart.run | autostart.retry
+nosvs.on      | on   | nosvs.on   |             |               |
+drive.txt     | pick | Drive side | 0=LHD 1=RHD |               |

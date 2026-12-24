@@ -5,8 +5,9 @@
  * which the log uses too and stay beside the code that gives them; and an
  * install's progress lines (the title and the line under the bar), which the
  * installers write into /tmp/inst_progress (installer/copie_scr.plain.sh,
- * installer/uninstall.plain.sh and each plugin's own installer). Nor the
- * line bottom left (instmenu.c).
+ * installer/uninstall.plain.sh and each package's own installer). Nor the
+ * packages' names and their switches' labels (their package.txt and
+ * settings.txt), nor the line bottom left (instmenu.c).
  *
  * The font (kChars in instmenu.c) has A-Z, a-z, 0-9 and . , : - % / ( ) _ > ! +
  * and the space; any other character is left blank. */
@@ -22,39 +23,37 @@
  * T_SUPPORT_* */
 #define T_VERSION "v" IM_VERSION
 #define T_SUPPORT_YES "CIC Supported"  /* codingtool reads REMOTE_HMI aktiv */
-#define T_SUPPORT_NO "CIC Unsupported" /* codingtool reads another value, or CarPlay has no profile for the HmiMain build */
+#define T_SUPPORT_NO "CIC Unsupported" /* codingtool reads another value, or the menu has no profile for the HmiMain build */
 #define T_SUPPORT_UNKNOWN                                                      \
   "CIC Unsupported" /* no codingtool, or an answer it does not give */
-#define T_INSTALL_BOTH "Install both"
-#define T_UPDATE_BOTH "Update both" /* both plugins are on the CIC */
-#define T_INSTALL_CPL "Install CarPlay"
-#define T_UPDATE_CPL "Update CarPlay"
-#define T_INSTALL_AA "Install Android Auto"
-#define T_UPDATE_AA "Update Android Auto"
-#define T_UNINSTALL_CPL "Uninstall CarPlay" /* also the title of its question  \
-                                             */
-#define T_UNINSTALL_AA "Uninstall Android Auto"
+/* the packages' rows: %s is the package's name (its package.txt) */
+#define T_INSTALL_ALL "Install all" /* two or more of the stick's packages are for this CIC */
+#define T_UPDATE_ALL "Update all"   /* ... and all of them are on the CIC */
+#define T_INSTALL_PKG "Install %s"
+#define T_UPDATE_PKG "Update %s"                  /* it is on the CIC */
+#define T_NOT_FOR_CIC "%s: not for this CIC"     /* its builds do not name this HmiMain's */
+#define T_UNINSTALL_PKG "Uninstall %s"            /* also the title of its question */
+#define T_UNINSTALL_LIST "Uninstall..."           /* when they do not all fit: one row opening their list */
 #define T_CONFIG "Config"
 #define T_CLOSE "Close"
 
-/* Uninstall's question */
+/* a package not for this CIC, chosen: title its name, then these */
+#define T_NOT_FOR_CIC_LINE "Not for this CIC"
+#define T_NOT_FOR_CIC_WHY "HmiMain %s" /* %s: the build's profile */
+
+/* Uninstall's question; also the title of the list */
 #define T_BACK "Back"
 #define T_UNINSTALL "Uninstall"
 
-/* Config (title T_CONFIG; the switches only when CarPlay is on the CIC or the stick) */
-#define T_AUTOOPEN_ON "Auto-open: ON"
-#define T_AUTOOPEN_OFF "Auto-open: OFF"
-#define T_NOSVS_ON "nosvs.on: ON"
-#define T_NOSVS_OFF "nosvs.on: OFF"
-#define T_DRIVE_LHD "Drive side: LHD" /* what CarPlay tells the phone: left-hand drive */
-#define T_DRIVE_RHD "Drive side: RHD" /* right-hand drive */
+/* Config (title T_CONFIG): the switches of the packages on the CIC or the stick (their settings.txt), each "<its
+ * label>: " and its state */
+#define T_SW_ON "%s: ON"
+#define T_SW_OFF "%s: OFF"
+#define T_SW_PICK "%s: %s" /* the value's text, e.g. "Drive side: LHD" */
 #define T_EXTRACT_FS0 "Extract FS0" /* also the title of its screen */
 
-/* a switch that could not be changed: title the switch's name, then
+/* a switch that could not be changed: title the switch's label, then
  * T_TOGGLE_FAILED, then the reason */
-#define T_AUTOOPEN "Auto-open"
-#define T_NOSVS "nosvs.on"
-#define T_DRIVE "Drive side"
 #define T_TOGGLE_FAILED "Toggle failed"
 #define T_PATH_TOO_LONG "Path too long"
 #define T_CREATE_ON_CIC "Cannot create %s on CIC" /* %s: the switch's file */
@@ -63,7 +62,8 @@
 #define T_REMOVE_ON_STICK "Cannot remove %s on stick"
 #define T_WRITE_ON_CIC "Cannot write %s on CIC"
 #define T_WRITE_ON_STICK "Cannot write %s on stick"
-#define T_NO_CPLSET "Cannot create CPLSET on stick"
+#define T_NO_SET_DIR "Cannot create %s on stick" /* %s: the package's settings folder, e.g. CPLSET */
+#define T_NOT_ON_CIC "Not on the CIC"
 
 /* Close after a switch on the CIC was changed: the question */
 #define T_RESTART_TITLE "Restart CIC"
@@ -72,7 +72,7 @@
 
 /* the menu's last screen when nothing is installed, after Close */
 #define T_NOTHING_CHANGED "Nothing changed"
-#define T_SAVED_ON_STICK "Saved on the stick" /* CarPlay not installed yet: its install takes them */
+#define T_SAVED_ON_STICK "Saved on the stick" /* the package not installed yet: its install takes them */
 #define T_APPLIES_LATER "Applies after the next restart" /* Later, or no answer */
 #define T_NOTHING_INSTALLED                                                    \
   "Nothing installed" /* also over the reason when the menu cannot run */

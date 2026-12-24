@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Build CPPlugin (wired and wireless CarPlay) for the BMW CIC HIGH (QNX 6.3.2, SH4 little-endian)
-and stage the USB stick.
+and stage its package: CarPlay's part of the install stick (docs/PACKAGES.md), which tools/build_stick.py
+puts on the stick with the menu and the other packages.
 
-CarPlay only. Android Auto is a separate plugin (AAPlugin, aa/, upstream unmodified) installed by
-its own stick; this stick and its installer never touch it (Plugins/AAP, /mnt/hbdebug/aap).
+CarPlay only. Android Auto is a package of its own (AAPlugin, aa/, upstream unmodified); CarPlay's
+installer never touches it (Plugins/AAP, /mnt/hbdebug/aap).
 CarPlay's own cicaalive (the DM642 feeder) and dspload (DSP image patch, byte compares, reboot)
 are AAPlugin's code with our changes, in cpl/src/dsp/, built here and installed in /mnt/hbdebug/cpl.
-From aa/ only mbed TLS (default MBEDTLS_DIR) and the encoder for copie_scr.sh (aa/tools/encdec_sh.py)
-are used.
+From aa/ only mbed TLS (default MBEDTLS_DIR) is used.
 
 Modelled on aa/tools/build.py (AAPlugin's) and uses the same toolchain: the GNU ntosh-* tools
 of QNX Momentics 6.3.0 SP3 (gcc 3.3.5).
@@ -22,16 +22,14 @@ Requirements:
   * Python 3.9+
 
 Usage:  python3 cpl/tools/build.py [--out DIR] [--no-blob]    (DIR defaults to cpl/out)
-Result: DIR/usb/                    copy its contents to the root of a FAT32 USB stick:
-          copie_scr.sh              encoded CarPlay installer (cpl/installer/copie_scr.plain.sh)
+Result: DIR/usb/                    CarPlay's folders of the install stick:
           CPL/                      CPPlugin.so, libcicplay.so, auxsrc, cicaalive, dspload,
-                                    CPPlugin.xml, CPPlugin.manifest, install.sh, fw/, h264blob*.bin
+                                    CPPlugin.xml, CPPlugin.manifest, fw/, h264blob*.bin, and the package:
+                                    package.txt (with CPL_VERSION, cpl/src/cic/cpl_paths.h, YYYY.M.D), install.sh,
+                                    cpl_install.sh, settings.txt (cpl/installer/)
           CPLSET/                   settings from cpl/stick/CPLSET/
           ICONS/                    OEM exit icons from ICONS_DIR
-          MFI/                      MFi identity from MFI_DIR (when set; not in the zip)
-          VERSION                   CPL_VERSION (cpl/src/cic/cpl_paths.h, YYYY.M.D)
-        DIR/cic_cpl-<version>.zip   release zip (stick without MFI/)
-        DIR/cic_cpl-recovery.zip    standalone CarPlay uninstall/recovery stick
+          MFI/                      MFi identity from MFI_DIR (when set; tools/build_stick.py leaves it out of its zip)
 """
 import argparse
 import hashlib
@@ -43,10 +41,9 @@ import struct
 import subprocess
 import sys
 import time
-import zipfile
 from pathlib import Path
 
-sys.dont_write_bytecode = True   # importing aa/'s encdec_sh leaves no __pycache__
+sys.dont_write_bytecode = True   # tools/build_stick.py imports this file: no __pycache__ in the repo
 ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parent
 AA = REPO / 'aa'
@@ -464,6 +461,15 @@ def build_dspload(t, b):
     return out
 
 
+def stage_package(pay, ver):
+    """The package's own files (docs/PACKAGES.md) in the stick's CPL/: install.sh, cpl_install.sh and settings.txt from
+    installer/, and package.txt with the version filled in."""
+    for name in ('install.sh', 'cpl_install.sh', 'settings.txt'):
+        (pay / name).write_bytes((ROOT / 'installer' / name).read_text().replace('\r\n', '\n').encode())
+    pkg = (ROOT / 'installer/package.txt').read_text().replace('\r\n', '\n').replace('@VERSION@', ver)
+    (pay / 'package.txt').write_bytes(pkg.encode())
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--out', default=str(ROOT / 'out'))
@@ -540,32 +546,11 @@ def main():
 
     shutil.copytree(ROOT / 'stick/CPLSET', usb / 'CPLSET')
 
-    (usb / 'VERSION').write_text(cp_ver + '\n')
-    cpl_inst = (ROOT / 'installer/cpl_install.sh').read_text()
-    (pay / 'install.sh').write_bytes(cpl_inst.replace('\r\n', '\n').encode())
-    script = (ROOT / 'installer/copie_scr.plain.sh').read_text().replace('\r\n', '\n')
-    (out / 'copie_scr.plain.sh').write_text(script)   # for reading; the stick gets the encoded one
-    sys.path.insert(0, str(AA / 'tools'))
-    from encdec_sh import transform  # noqa: E402
-    (usb / 'copie_scr.sh').write_bytes(transform(script.encode()))
+    stage_package(pay, cp_ver)
 
     check_no_host_paths(usb, out)
 
-    # The release zip is the stick without MFI/ (kept in out/usb/ only).
-    rel = out / f'cic_cpl-{cp_ver}.zip'
-    with zipfile.ZipFile(rel, 'w', zipfile.ZIP_DEFLATED) as z:
-        for f in sorted(usb.rglob('*')):
-            rel_parts = f.relative_to(usb).parts
-            if not f.is_file() or rel_parts[0] == 'MFI':
-                continue
-            z.write(f, f.relative_to(usb).as_posix())
-        z.write(ROOT / 'LICENSE', 'LICENSE')
-        z.write(REPO / 'NOTICE', 'NOTICE')
-        z.write(SRC / 'dsp/LICENSE.md', 'AAPLUGIN-LICENSE.md')     # cicaalive and dspload are AAPlugin's code
-        z.write(SRC / 'dsp/NOTICE.md', 'AAPLUGIN-NOTICE.md')
-        z.write(REALTEK_FW / 'LICENCE.rtlwifi-firmware.txt', 'LICENCE.rtlwifi-firmware.txt')
-
-    print(f'== stick: {usb}')
+    print(f'== CarPlay package: {usb} (tools/build_stick.py makes the stick)')
     if blobs:
         for img in DSP_IMAGES:
             label = 'H.264 blob' if img == '2356132' else f'H.264 blob, image {img}'
@@ -575,22 +560,6 @@ def main():
     for f in sorted(usb.rglob('*')):
         if f.is_file():
             print(f'  {f.relative_to(usb).as_posix():28s} {f.stat().st_size:9d}')
-    print(f'zip (no MFI/: copy the MFi identity to the stick yourself): {rel}')
-
-    # Standalone CarPlay recovery / uninstall zip (copie_scr.sh + LICENSE).
-    rec_plain = (ROOT / 'installer/recovery_copie_scr.plain.sh').read_text().replace('\r\n', '\n').encode()
-    rec_dir = out / 'recovery'
-    rec_dir.mkdir(parents=True, exist_ok=True)
-    (rec_dir / 'copie_scr.plain.sh').write_bytes(rec_plain)
-    rec_enc = transform(rec_plain)
-    assert transform(rec_enc) == rec_plain
-    (rec_dir / 'copie_scr.sh').write_bytes(rec_enc)
-    check_no_host_paths(rec_dir, out)
-    rec_zip = out / 'cic_cpl-recovery.zip'
-    with zipfile.ZipFile(rec_zip, 'w', zipfile.ZIP_DEFLATED) as z:
-        z.write(rec_dir / 'copie_scr.sh', 'copie_scr.sh')
-        z.write(ROOT / 'LICENSE', 'LICENSE')
-    print(f'recovery zip: {rec_zip}')
 
 
 if __name__ == '__main__':
