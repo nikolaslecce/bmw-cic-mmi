@@ -140,8 +140,8 @@ The tick is how the setting really is: if its file cannot be written or removed,
 were and the line under the rows says "Not saved". If auto-open cannot run, its row says why: "Auto-open (crash)",
 "(noHMI)", "(noUSB)" or "(pause)"; after a crash and while paused its tick is off. Auto-open is the
 same switch as **Auto-open** in the install menu's **Config**. Everything else is set from the stick (the install menu or
-[`CPLSET/`](#settings-on-the-stick-cplset)). A stick installed later also sets these four: `autostart.off` and
-`keeppic.on` as the stick has them, `logs.on` and `popups.on` only when the stick has them.
+[`CPLSET/`](#settings-on-the-stick-cplset)). A stick installed later also sets these four: `autostart.off` as the stick
+has it, `logs.on`, `popups.on` and `keeppic.on` only when the stick has them.
 
 The page is a plain RHMI state. Its rows are `checkbox` components: `model` is a `raBoolModel` (the tick, sent with
 `PluginApp::updateModel(unsigned, bool)`), `textModel` the text. HmiMain does not move the tick when a row is pushed, it
@@ -158,8 +158,8 @@ it, and `switches.list` itself stays on the stick. `CPLINSTALL.TXT` lists each f
 removed as `SWITCH_REMOVED`.
 
 Most files are only ever copied: a stick without one leaves the CIC's copy as it is. `nosvs.on` and the files named in
-`switches.list` (the stick names `maxfps.txt`, `autostart.off` and `keeppic.on`) follow the stick both ways: one the
-stick does not have is removed from the CIC, but not `nosvs.on` on a CIC without the voice control FSC (see its row).
+`switches.list` (the stick names `maxfps.txt` and `autostart.off`) follow the stick both ways: one the stick does not
+have is removed from the CIC, but not `nosvs.on` on a CIC without the voice control FSC (see its row).
 
 | File | What it sets | No file on the CIC |
 | --- | --- | --- |
@@ -171,10 +171,10 @@ stick does not have is removed from the CIC, but not `nosvs.on` on a CIC without
 | `logs.on` | **Logging**, see [Settings](#settings-on-the-cic-settings-button). The stick has one | off |
 | `autostart.off` | **Auto-open** off, see [Settings](#settings-on-the-cic-settings-button). A stick without it turns Auto-open on | Auto-open on |
 | `popups.on` | [CIC messages over CarPlay](#cic-messages-over-carplay) | off |
-| `keeppic.on` | [Radio with CarPlay](#radio-with-carplay). A stick without it turns it off | off |
+| `keeppic.on` | [Radio with CarPlay](#radio-with-carplay) | off |
 | `apnnav.on` | the experimental navigation prompts on Asian CICs, see [Troubleshooting](#troubleshooting) | off |
 | `nosvs.on` | makes the CIC act as if its voice control FSC (`00170001.swt`) were there; the `SVS` coding is still needed. The installer creates it by itself on a CIC without that file (`CPLINSTALL.TXT`: `SVS_FSC_MISSING`, then `SWITCH_AUTO nosvs.on`, or `SWITCH_KEEP nosvs.on` when an empty one is there already) | off |
-| `switches.list` | file names, one per line, that follow the stick both ways as above. Without it `maxfps.txt`, `autostart.off` and `keeppic.on` are not copied at all | (stays on the stick) |
+| `switches.list` | file names, one per line, that follow the stick both ways as above. Without it `maxfps.txt` and `autostart.off` are not copied at all | (stays on the stick) |
 
 The install menu's **Config** also sets Auto-open, `drive.txt`, `offdelay.txt` and `apnnav.on`, on the CIC and on the
 stick ([install menu](../com/instmenu/README.md)). `name.txt`, `drive.txt`, `maxfps.txt`, `offdelay.txt` and
@@ -254,7 +254,7 @@ sound, navigation prompts still play (the other source is muted for each one), a
 CarPlay's audio back.
 
 The row writes `keeppic.on`. An empty file of that name in `CPLSET/` on the USB stick turns it on at the install; a
-stick without it turns it off.
+stick without it leaves the choice made in the car.
 
 ## Troubleshooting
 
