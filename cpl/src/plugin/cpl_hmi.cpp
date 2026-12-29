@@ -1852,7 +1852,7 @@ enum { JOB_CONNECT_AUTO = 1, JOB_VOICE = 2 /* only a tick: voice_tick() runs in 
        JOB_SRC_BACK = 32 /* page 410 shown again right after it: that application set again (src_back_job) */,
        JOB_RUN = 64 /* one-shot callback from CPPlugin.so to run on the HMI thread (cicplay_hmi_run) */,
        JOB_PAIR = 128 /* a Bluetooth pairing code came, or went: the pairing page (pair_job) */,
-       JOB_CALL_OPEN = 256 /* the call button let go outside CarPlay: CarPlay's page (cp_page_open) */ };
+       JOB_CALL_OPEN = 4096 /* the call button let go outside CarPlay: CarPlay's page (cp_page_open) */ };
 static void pair_job(void* app);
 static void pair_poll();
 static void cp_page_open();
@@ -1926,6 +1926,8 @@ static volatile long g_v_ptt_at = 0;       /* mono_ms of the last voice-key pres
 static const char* volatile g_voice_note = "";
 static int voice_lib() { return g_cp_voice_wanted && g_cp_voice_conn; }
 static int voice_session() { return g_cp_polling && g_cp_busy && g_cp_busy(); }
+/* A call on BMW's own phone (a phone on the hands-free) is in the connection table. Not readable: 0. */
+static int bmw_call() { return hsct_has(kPhoneConns, sizeof kPhoneConns / sizeof kPhoneConns[0], 0) == 1; }
 static int voice_in_flight() { return g_v.st == V_REQ || g_v.st == V_REL || g_v.st == V_MEDIA; }
 /* 0x80 is ours per the player's state (requested, granted, not released). */
 static int media_held() { return g_iba.ready && g_iba.result[CPL_OP_AUDIO] == 1 && !g_iba.sent[CPL_OP_RELEASE]; }
@@ -3695,7 +3697,7 @@ static void clog_btn_action(const char* src, const char* act_name, const char* e
  * by key_hook / key_send and btn_press_act, ended there and by any other key (tui_key_hook, page_key). HMI thread. */
 static struct CplCallList g_cl;                            /* .bss: off */
 static int call_list_why_not() {
-    if ((g_cp_call_state ? g_cp_call_state() : CPL_CALL_IDLE) != CPL_CALL_IDLE) return CPL_CL_CALL;
+    if ((g_cp_call_state ? g_cp_call_state() : CPL_CALL_IDLE) != CPL_CALL_IDLE || bmw_call()) return CPL_CL_CALL;
     if (!g_live_disp || g_cam) return CPL_CL_SCREEN;
     return CPL_CL_NONE;
 }
@@ -4073,8 +4075,8 @@ static void dark_restore() {
  * Defaults:
  *   - mfl_voice (CPTTButton1): siri (while CarPlay is shown or voice 0x31 is active; BMW voice otherwise)
  *   - mfl_tel (CTelephoneButton): call (answer/end active CarPlay call even when hidden/camera,
- *     open CarPlay Phone when idle, from another screen too (CarPlay's page comes up); BMW phone without a session
- *     or under the camera)
+ *     open CarPlay Phone when idle, from another screen too (CarPlay's page comes up); BMW phone without the iPhone's
+ *     picture, under the camera or during a call on BMW's own phone)
  * Any single-button action from CPLSET/buttons.txt can be assigned to either button (or stock to disable). */
 /* handler: what the hook calls for a message CarPlay does not take: HmiMain's handler (stock), or another plugin's hook
  * that was in the entry (AAPlugin hooks the voice key at its first Connect and keeps it; its hook calls HmiMain's
@@ -4173,11 +4175,22 @@ static int tui_code_ptr(unsigned long a) {
     return a >= 0x08000000UL && a < 0x0a000000UL;
 }
 static int g_tk_appmgr_ready();
-/* The call button idle outside CarPlay (CIC menus, radio, BMW's phone...): CarPlay Phone, its page brought up
- * (cp_page_open), while a session runs and no camera view is up. Without a session the BMW phone stays. */
-static int call_outside_ok() {
-    return !g_live_disp && !g_cam && !cam_view() && g_cp_input && g_app && voice_session();
+static int tui_active_app();
+/* A camera / PDC view has (or may have) the screen. cam_view() is 0 until the guard is armed at CarPlay's first display
+ * start since the CIC's own, so HmiMain's active application is looked at too (11..13, as cam_view_mem). */
+static int cam_up() {
+    if (g_cam || cam_view()) return 1;
+    int app = tui_active_app();
+    return app >= 11 && app <= 13;
 }
+/* CarPlay can come up from another screen: a session with the phone's picture (one that still waits for the iPhone has
+ * only an empty page to show) and no camera view. */
+static int cp_outside_ok() {
+    return g_cp_input && g_app && voice_session() && g_cp_video && g_cp_video() && !cam_up();
+}
+/* The call button idle outside CarPlay (CIC menus, radio, BMW's phone...): CarPlay Phone, its page brought up
+ * (cp_page_open). Else the BMW phone stays. */
+static int call_outside_ok() { return !g_live_disp && cp_outside_ok(); }
 /* Whether CarPlay takes a steering-wheel button set to act now. */
 static int btn_act_ready(int act) {
     if (act == CPL_ACT_STOCK) return 0;
@@ -4185,7 +4198,11 @@ static int btn_act_ready(int act) {
     if (!g_cp_input) return 0;
     if (act == CPL_ACT_SIRI) return voice_lib() && voice_session() && (g_live_disp || g_v.st != V_IDLE);
     if (!g_cp_busy || !g_cp_busy()) return 0;
-    if (act == CPL_ACT_CALL) return tel_call_state() != CPL_CALL_IDLE || (g_live_disp && !g_cam) || call_outside_ok();
+    if (act == CPL_ACT_CALL) {
+        if (tel_call_state() != CPL_CALL_IDLE) return 1;
+        if (bmw_call()) return 0;                          /* BMW's phone has a call: the button is its own, to end it */
+        return (g_live_disp && !g_cam) || call_outside_ok();
+    }
     if (act == CPL_ACT_CALL_ONLY) return tel_call_state() != CPL_CALL_IDLE;
     if (act == CPL_ACT_CALL_ACCEPT || act == CPL_ACT_CALL_END || act == CPL_ACT_MUTE)
         return tel_call_state() != CPL_CALL_IDLE || (g_live_disp && !g_cam);
@@ -4885,8 +4902,16 @@ static void cp_note_app() {
 }
 /* HMI thread, CarPlay's page from another screen (the call button or TEL outside CarPlay; the phone was asked for its
  * Phone app on the press): CarPlay's application in front if it is known and not already, then page 410
- * (EVENT_OPEN_CP, held back over a camera view). The page's visibility then resumes the display (visible_event). */
+ * (EVENT_OPEN_CP). The page's visibility then resumes the display (visible_event). Checked again here: a camera view that
+ * came up, or a session that ended, between the press and the release keeps the screen as it is. */
 static void cp_page_open() {
+    if (!cp_outside_ok()) {
+        clog("CarPlay's page from another screen: not opened (camera view, or the phone's picture is gone)");
+        cpl_call_list_stop(&g_cl, CPL_CL_SCREEN);
+        call_list_note();
+        return;
+    }
+    src_away_clear();   /* the user's own key, as Connect: right after RADIO the page is not HmiMain's own doing */
     void* mgr; unsigned long fn = tui_appmgr_fn(&mgr, iba_lay()->appmgr_set);
     int app = tui_active_app();
     clog_val("CarPlay's page from another screen: active CIC application", app);
@@ -4937,7 +4962,7 @@ static int tui_key_hook(void* self, unsigned key, int pressed, int is_long, int*
        the phone is asked for it now, CarPlay's page is opened on the release. */
     int out = btn == CPL_BTN_NAV ? (int)btn_cfg()->nav_outside
             : btn == CPL_BTN_TEL && tel_opens_phone() ? (int)CPL_ACT_PHONE : (int)CPL_ACT_STOCK;
-    if (out != CPL_ACT_STOCK && !g_live_disp && !g_cam && !cam_view() && g_cp_input && g_app && voice_session()) {
+    if (out != CPL_ACT_STOCK && !g_live_disp && cp_outside_ok()) {
         int ui = btn_action_ui(out);
         int rc = ui >= 0 ? g_cp_input(CICPLAY_IN_REQUEST_UI, ui, 0) : -1;
         sl.swallowed = 1; sl.outside_armed = 1;
@@ -5100,8 +5125,8 @@ static int tel_mm_take(void* self, int app) {
     if (!g_tk.appmgr_vptr || *(unsigned long*)self != g_tk.appmgr_vptr) return 0;
     if (g_logs) clog_val("TEL outside CarPlay (CIC screen): TEL opens application", app);
     if (g_live_disp && g_live_user) { clog("TEL (CIC screen): CarPlay on screen -> stock"); return 0; }
-    if (g_cam || cam_view()) { clog("TEL (CIC screen): camera view -> stock"); return 0; }
-    if (!g_cp_input || !g_app || !voice_session()) { clog("TEL (CIC screen): no CarPlay session -> stock"); return 0; }
+    if (cam_up()) { clog("TEL (CIC screen): camera view -> stock"); return 0; }
+    if (!cp_outside_ok()) { clog("TEL (CIC screen): no CarPlay session with the phone's picture -> stock"); return 0; }
     long now = mono_ms();
     if (g_tm_last_ms && (unsigned long)(now - g_tm_last_ms) < 1500UL) {
         clog("TEL (CIC screen): TEL again within 1.5 s, the BMW phone stays shut"); return 1;
@@ -5125,8 +5150,8 @@ static int nav_mm_take(void* self, int app) {
     for (int k = 0; k < g_mm.nsites[MM_NAV]; ++k)
         if (cur == g_mm.app[MM_NAV][k]) { clog("nav_outside (CIC screen): the navigation is in front -> stock"); return 0; }
     if (g_live_disp && g_live_user) { clog("nav_outside (CIC screen): CarPlay on screen -> stock"); return 0; }
-    if (g_cam || cam_view()) { clog("nav_outside (CIC screen): camera view -> stock"); return 0; }
-    if (!g_cp_input || !g_app || !voice_session()) { clog("nav_outside (CIC screen): no CarPlay session -> stock"); return 0; }
+    if (cam_up()) { clog("nav_outside (CIC screen): camera view -> stock"); return 0; }
+    if (!cp_outside_ok()) { clog("nav_outside (CIC screen): no CarPlay session with the phone's picture -> stock"); return 0; }
     long now = mono_ms();
     if (g_nm_last_ms && (unsigned long)(now - g_nm_last_ms) < 1500UL) {
         clog("nav_outside (CIC screen): NAV again within 1.5 s, the navigation stays shut"); return 1;
