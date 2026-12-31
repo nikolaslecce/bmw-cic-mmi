@@ -2258,6 +2258,8 @@ static int media_held() { return g_iba.ready && g_iba.result[CPL_OP_AUDIO] == 1 
 static int g_keeppic = 0, g_foreign = 0, g_foreign_back = 0, g_foreign_paused = 0;   /* keeppic.on, see bg_keep_ok */
 /* Another source that takes 0x80's place keeps the player (keeppic.on). */
 static int keep_foreign() { return g_keeppic && media_held(); }
+/* It plays now: 0x80 is not in the connection table. */
+static int foreign_plays() { return keep_foreign() && ent_listed() == 0; }
 static int voice_media_displaced() { return g_v.media_displaced; }
 /* The player's own 0x80 release went through: nothing of it is left to bring back. */
 static void voice_media_released() { g_v.media_displaced = 0; g_v.media_tries = 0; g_voice_note = ""; }
@@ -2570,7 +2572,10 @@ static int disp_show(void* app, long now) {
     if (g_rgb_active && g_rgb_last == CPL_RGBST_SHOWING) rgb_show();
     src_away_clear();
     clog("display ON again (from background audio)");
-    cam_event(app, EVENT_OPEN_CP);
+    /* Opening page 410 while it is up makes HmiMain close it and open it again (visible_event), and within about a second
+       CarPlay's 0x80 was connected again without a request of ours and the radio stopped (seen on 1121A). */
+    if (g_page_shown && foreign_plays()) clog("keeppic: page 410 is up, not opened again (another source plays)");
+    else cam_event(app, EVENT_OPEN_CP);
     return 1;
 }
 struct NativeBackend {
