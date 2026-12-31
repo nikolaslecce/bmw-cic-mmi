@@ -1679,6 +1679,9 @@ static const char* rgb_missing() {
 }
 /* The user has left the display (focus or page lost, MENU, RADIO): the poll thread hides or stops it. */
 static int user_left() { return g_live_disp && !g_live_user; }
+/* CarPlay is not what the user looks at: no display of it, or left (OPTION, RADIO...) with the picture not hidden yet,
+ * which takes about a second. A key then has to open the page too, not only ask the phone. */
+static int cp_off_screen() { return !g_live_disp || user_left(); }
 /* The page was opened again but the hidden picture not shown yet: a session that ends now (Clamp R off, then on again)
  * must leave the page as with the picture shown, or it stays there empty, black with popups.on. */
 static int hidden_page_open() { return g_disp_hidden && g_live_user; }
@@ -2888,7 +2891,7 @@ static void auto_tick(void* app) {
     if ((jobs & JOB_PAGE_EMPTY) && g_page_shown && !g_live_disp && !g_cp_polling && !stop_leaves) { clog("page 410 without a session -> CarPlay's menu"); cam_event(app, EVENT_MAIN); }
     if (jobs & JOB_PAIR) pair_job(app);
     pos_ask_tick();
-    if ((jobs & JOB_CALL_OPEN) && !g_live_disp) cp_page_open();
+    if ((jobs & JOB_CALL_OPEN) && cp_off_screen()) cp_page_open();
     NativeBackend b(app); long now = mono_ms();
     /* The worker gave up waiting for this job, but it runs now: perform a normal close (hide, reap, release) with a
        worker again so cicaalive and audio are not left held. */
@@ -4829,9 +4832,6 @@ static int cam_up() {
 static int cp_outside_ok() {
     return g_cp_input && g_app && voice_session() && g_cp_video && g_cp_video() && !cam_up();
 }
-/* The call button idle outside CarPlay (CIC menus, radio, BMW's phone...): CarPlay Phone, its page brought up
- * (cp_page_open). Else the BMW phone stays. */
-static int call_outside_ok() { return !g_live_disp && cp_outside_ok(); }
 /* Whether CarPlay takes a steering-wheel button set to act now. */
 static int btn_act_ready(int act) {
     if (act == CPL_ACT_STOCK) return 0;
@@ -4842,7 +4842,7 @@ static int btn_act_ready(int act) {
     if (act == CPL_ACT_CALL) {
         if (tel_call_state() != CPL_CALL_IDLE) return 1;
         if (bmw_call()) return 0;                          /* BMW's phone has a call: the button is its own, to end it */
-        return (g_live_disp && !g_cam) || call_outside_ok();
+        return cp_off_screen() ? cp_outside_ok() : !g_cam;   /* outside CarPlay: its Phone list, else the BMW phone stays */
     }
     if (act == CPL_ACT_CALL_ONLY) return tel_call_state() != CPL_CALL_IDLE;
     if (act == CPL_ACT_CALL_ACCEPT || act == CPL_ACT_CALL_END || act == CPL_ACT_MUTE)
@@ -4906,7 +4906,7 @@ static void btn_press_act(MflBtnState* st, int act, const char* tag) {
             st->ring_ms = (unsigned long)mono_ms() | 1UL;
             clog_btn_action(tag, "call ringing", "down (let go: accept, held: decline)", 0);
         } else if (act == CPL_ACT_CALL) {
-            int out = !g_live_disp;   /* outside CarPlay (call_outside_ok): CarPlay's page comes up on the release */
+            int out = cp_off_screen();   /* CarPlay's page comes up on the release (cp_page_open) */
             int rc = g_cp_input(CICPLAY_IN_REQUEST_UI, CPL_UI_PHONE, 0);
             clog_btn_action(tag, "phone", out ? "outside CarPlay (its page on the release)" : "", rc);
             st->outside_armed = out;
@@ -5739,7 +5739,7 @@ static int tui_key_hook(void* self, unsigned key, int pressed, int is_long, int*
        the phone is asked for it now, CarPlay's page is opened on the release. */
     int out = btn == CPL_BTN_NAV ? (int)btn_cfg()->nav_outside
             : btn == CPL_BTN_TEL && tel_opens_phone() ? (int)CPL_ACT_PHONE : (int)CPL_ACT_STOCK;
-    if (out != CPL_ACT_STOCK && !g_live_disp && cp_outside_ok()) {
+    if (out != CPL_ACT_STOCK && cp_off_screen() && cp_outside_ok()) {
         int ui = btn_action_ui(out);
         int rc = ui >= 0 ? g_cp_input(CICPLAY_IN_REQUEST_UI, ui, 0) : -1;
         sl.swallowed = 1; sl.outside_armed = 1;
