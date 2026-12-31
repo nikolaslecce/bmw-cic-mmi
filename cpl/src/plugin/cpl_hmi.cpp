@@ -2255,6 +2255,9 @@ static int svs_tick(long now) {
 }
 /* 0x80 is ours per the player's state (requested, granted, not released). */
 static int media_held() { return g_iba.ready && g_iba.result[CPL_OP_AUDIO] == 1 && !g_iba.sent[CPL_OP_RELEASE]; }
+static int g_keeppic = 0, g_foreign = 0, g_foreign_back = 0, g_foreign_paused = 0;   /* keeppic.on, see bg_keep_ok */
+/* Another source that takes 0x80's place keeps the player (keeppic.on). */
+static int keep_foreign() { return g_keeppic && media_held(); }
 static int voice_media_displaced() { return g_v.media_displaced; }
 /* The player's own 0x80 release went through: nothing of it is left to bring back. */
 static void voice_media_released() { g_v.media_displaced = 0; g_v.media_tries = 0; g_voice_note = ""; }
@@ -2281,7 +2284,7 @@ static void voice_hsct_seen() {
 }
 static void voice_granted() {
     g_v.st = V_ON; g_v.tries = 0; g_v.given_up = 0; g_v.media_tries = 0; g_v.media_retry_at = 0; g_voice_note = "";
-    if (media_held()) g_v.media_displaced = 1;
+    if (media_held() && !g_foreign) g_v.media_displaced = 1;   /* g_foreign: the other source's, not to be taken back */
     voice_hsct_report("0x31 granted", 1);
     g_cp_voice_conn(1);
     clog_val("voice: 0x31 granted, media 0x80 displaced", g_v.media_displaced);
@@ -2529,7 +2532,6 @@ static int bg_audio_ok() { return media_held() && g_ent_seen && !ent_taken(); }
  * (bg_tick), its picture hidden and shown as for background audio, with no 0x80 of our own: g_foreign. MEDIA on the
  * CarPlay page sets g_foreign_back; foreign_tick then asks for 0x80 again (as after voice) and resumes the media paused
  * at the switch. */
-static int g_keeppic = 0, g_foreign = 0, g_foreign_back = 0, g_foreign_paused = 0;
 static void foreign_reset() { g_foreign = 0; g_foreign_back = 0; g_foreign_paused = 0; }
 /* HMI thread: a press and release of a media key, to the phone. */
 static int foreign_media_key(int button, const char* what) {
@@ -2540,7 +2542,7 @@ static int foreign_media_key(int button, const char* what) {
 }
 /* Leaving the page hides the picture (the player goes on) instead of stopping: 0x80 ours and listed, or, with
  * keeppic.on, granted to us even though another source has taken its place. */
-static int bg_keep_ok() { return bg_audio_ok() || (g_keeppic && media_held()); }
+static int bg_keep_ok() { return bg_audio_ok() || keep_foreign(); }
 /* HMI thread, player playing: picture off, everything else kept. */
 static int disp_hide() {
     if (!g_iba_layer || !g_iba_mgr || g_disp_hidden) return 0;
@@ -2794,7 +2796,7 @@ static void bg_tick(void* app, NativeBackend& b, long now) {
     if (g_auto_player.phase != AUTO_PLAYING) { g_show_pending = 0; return; }
     if (g_foreign) foreign_tick(now);
     else if (ent_lost(now)) {
-        if (!(g_keeppic && media_held())) {
+        if (!keep_foreign()) {
             clog("another audio source picked in the CIC -> close CarPlay's display and audio");
             /* Picked while CarPlay was off screen: the user went to it, HmiMain's page 410 showing again is no return. */
             if (g_disp_hidden || !g_live_user) src_away_mark("the user stays with the other source (page 410 or focus back in the next seconds is not a return)");
@@ -3810,8 +3812,8 @@ static void* cp_poll_thread(void*) {
             if (g_live_disp && g_leave_key && !g_leave_gone_ms) clog("CarPlay left, but page 410 is still in front: its empty window shows");
             /* Background audio: hide the picture and keep the sound if the CIC gave us an
                audio source (auto_tick decides again on the HMI thread and stops if not). */
-            /* Left for another source (RADIO): its audio goes too, so the whole display stops. */
-            if (src_away()) { live_req = 0; clog("user left CarPlay for another audio source -> stop display"); auto_request(4); }
+            /* Left for another source (RADIO): its audio goes too, so the whole display stops. With keeppic.on it is hidden. */
+            if (src_away() && !keep_foreign()) { live_req = 0; clog("user left CarPlay for another audio source -> stop display"); auto_request(4); }
             else if (bg_keep_ok()) { hidden_req = 1; clog("user left CarPlay -> hide picture, keep audio"); auto_request(5); }
             else { live_req = 0; clog("user left CarPlay -> stop display"); auto_request(4); }
         }
@@ -5226,14 +5228,16 @@ static int tui_active_app() {
 }
 /* The stock RADIO key on the CarPlay page (HMI thread, before the stock handler runs). Stock RADIO is
  * setActiveApp(5) (the radio; 15 in a state not looked into) and the radio takes the audio, so CarPlay is left here,
- * before the source changes: the whole display stops (no background audio), and HmiMain showing page 410 again in
- * the next seconds is not taken as a return. Which application HmiMain switched to is read after the stock handler
- * (JOB_SRC_APP), so that application can be set again if page 410 comes back (src_page_back). */
+ * before the source changes: the whole display stops (no background audio; with keeppic.on only the picture is hidden,
+ * the player goes on under the radio), and HmiMain showing page 410 again in the next seconds is not taken as a return.
+ * Which application HmiMain switched to is read after the stock handler (JOB_SRC_APP), so that application can be set
+ * again if page 410 comes back (src_page_back). */
 static void radio_leave() {
     tilt_release("RADIO");
     tui_keys_release("RADIO");
     g_src_app_pre = tui_active_app(); g_src_app = -1;
-    src_away_mark("KEY radio -> stock radio: leave CarPlay, its display stops (the radio takes the audio)");
+    src_away_mark(keep_foreign() ? "KEY radio -> stock radio: leave CarPlay, its picture hidden (keeppic, the radio takes the audio)"
+                                 : "KEY radio -> stock radio: leave CarPlay, its display stops (the radio takes the audio)");
     if (!hmi_post(JOB_SRC_APP)) clog("RADIO: the radio's application not read (HMI executor not usable)");
 }
 /* HMI job after RADIO: the application the stock handler switched to. */
@@ -5621,10 +5625,8 @@ static int tui_key_hook(void* self, unsigned key, int pressed, int is_long, int*
     }
     if (sl.swallowed) return 1;                            /* ignore long-press repeats while held */
     int act = cpl_button_effective_tui(btn_cfg(), btn, g_tk.appmgr_ok);
-    /* Stock RADIO while CarPlay is shown: leave first, then the stock handler (radio screen and source) as before.
-     * Not with keeppic.on: the player goes on under the radio (bg_tick, g_foreign), its picture kept. */
-    if (act == CPL_ACT_STOCK && btn == CPL_BTN_RADIO && !is_long && g_live_disp && !g_cam && g_live_user && g_cp_polling &&
-        !(g_keeppic && media_held()))
+    /* Stock RADIO while CarPlay is shown: leave first, then the stock handler (radio screen and source) as before. */
+    if (act == CPL_ACT_STOCK && btn == CPL_BTN_RADIO && !is_long && g_live_disp && !g_cam && g_live_user && g_cp_polling)
         radio_leave();
     if (act == CPL_ACT_STOCK) return ((TuiKeyFn)g_tk.orig)(self, key, pressed, is_long, steps);
     if (!(g_live_disp && !g_cam)) return ((TuiKeyFn)g_tk.orig)(self, key, pressed, is_long, steps);
