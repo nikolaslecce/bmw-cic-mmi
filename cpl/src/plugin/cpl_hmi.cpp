@@ -718,9 +718,10 @@ static void key_event(int focus, const unsigned* values, unsigned valid) {
  * and NOT withheld on B1107 while videoBuildUp is blocked (unlike event 1 focus). */
 static void cp_note_app();
 static volatile int g_page_shown = 0;
+static volatile int g_page_unread = 0;   /* a CIC whose page 410 events carry no readable value: g_page_shown says nothing */
 static void visible_event(int vis) {
     if (g_logs) clog_val("page 410 visible (-1 not known)", vis);
-    if (vis < 0) return;
+    if (vis < 0) { g_page_unread = 1; return; }
     int hidden_now = g_page_shown && !vis;   /* a real leave, however soon after the picture came */
     int back_now = !g_page_shown && vis && !g_live_user;   /* back before the display was hidden or stopped (leave_hold) */
     g_page_shown = vis;
@@ -1679,9 +1680,11 @@ static const char* rgb_missing() {
 }
 /* The user has left the display (focus or page lost, MENU, RADIO): the poll thread hides or stops it. */
 static int user_left() { return g_live_disp && !g_live_user; }
-/* CarPlay is not what the user looks at: no display of it, or left (OPTION, RADIO...) with the picture not hidden yet,
- * which takes about a second. A key then has to open the page too, not only ask the phone. */
-static int cp_off_screen() { return !g_live_disp || user_left(); }
+/* CarPlay is not what the user looks at: no display of it, left (OPTION, RADIO...) with the picture not hidden yet,
+ * which takes about a second, or a display that started by itself under a CIC screen: HmiMain ignores the first
+ * EVENT_OPEN_CP after its start with the main menu or the phone in front, so page 410 never came up. A key then has to
+ * open the page too, not only ask the phone. */
+static int cp_off_screen() { return !g_live_disp || user_left() || (!g_page_shown && !g_page_unread); }
 /* The page was opened again but the hidden picture not shown yet: a session that ends now (Clamp R off, then on again)
  * must leave the page as with the picture shown, or it stays there empty, black with popups.on. */
 static int hidden_page_open() { return g_disp_hidden && g_live_user; }
@@ -5193,6 +5196,7 @@ enum {
     CIC_KEY_RADIO  = 5,   /* RADIO hardkey */
     CIC_KEY_TEL    = 6,   /* TEL hardkey */
     CIC_KEY_NAV    = 7,   /* NAV hardkey */
+    CIC_APP_MEDIA = 6,    /* the multimedia application, where CarPlay's page opens */
     CIC_APP_MAINMENU = 15
 };
 typedef int (*TuiKeyFn)(void*, unsigned, int, int, int*);
@@ -5678,7 +5682,8 @@ static void cp_note_app() {
     clog_val("CarPlay's CIC application", app);
 }
 /* HMI thread, CarPlay's page from another screen (the call button or TEL outside CarPlay; the phone was asked for its
- * Phone app on the press): CarPlay's application in front if it is known and not already, then page 410
+ * Phone app on the press): CarPlay's application in front if it is not already (the multimedia one while the page has
+ * not been up yet: with the main menu or the phone in front HmiMain ignores a first EVENT_OPEN_CP), then page 410
  * (EVENT_OPEN_CP). The page's visibility then resumes the display (visible_event). Checked again here: a camera view that
  * came up, or a session that ended, between the press and the release keeps the screen as it is. */
 static void cp_page_open() {
@@ -5693,10 +5698,11 @@ static void cp_page_open() {
     int app = tui_active_app();
     clog_val("CarPlay's page from another screen: active CIC application", app);
     if (!g_live_user) g_focus_left = 1;
-    if (fn && g_cp_app_id >= 0 && app != g_cp_app_id) {
+    int cp_app = g_cp_app_id >= 0 ? g_cp_app_id : CIC_APP_MEDIA;
+    if (fn && app != cp_app) {
         typedef void (*SetActiveApp)(void*, int);
-        clog_val("CarPlay's page from another screen: setActiveApp", g_cp_app_id);
-        ((SetActiveApp)fn)(mgr, g_cp_app_id);
+        clog_val("CarPlay's page from another screen: setActiveApp", cp_app);
+        ((SetActiveApp)fn)(mgr, cp_app);
     }
     cam_event(g_app, EVENT_OPEN_CP);
     clog("CarPlay's page from another screen: asked for (EVENT_OPEN_CP)");
@@ -5909,7 +5915,7 @@ static int tel_mm_take(void* self, int app) {
     if (!tel_opens_phone()) return 0;
     if (!g_tk.appmgr_vptr || *(unsigned long*)self != g_tk.appmgr_vptr) return 0;
     if (g_logs) clog_val("TEL outside CarPlay (CIC screen): TEL opens application", app);
-    if (g_live_disp && g_live_user) { clog("TEL (CIC screen): CarPlay on screen -> stock"); return 0; }
+    if (!cp_off_screen()) { clog("TEL (CIC screen): CarPlay on screen -> stock"); return 0; }
     if (cam_up()) { clog("TEL (CIC screen): camera view -> stock"); return 0; }
     if (!cp_outside_ok()) { clog("TEL (CIC screen): no CarPlay session with the phone's picture -> stock"); return 0; }
     long now = mono_ms();
@@ -5934,7 +5940,7 @@ static int nav_mm_take(void* self, int app) {
     }
     for (int k = 0; k < g_mm.nsites[MM_NAV]; ++k)
         if (cur == g_mm.app[MM_NAV][k]) { clog("nav_outside (CIC screen): the navigation is in front -> stock"); return 0; }
-    if (g_live_disp && g_live_user) { clog("nav_outside (CIC screen): CarPlay on screen -> stock"); return 0; }
+    if (!cp_off_screen()) { clog("nav_outside (CIC screen): CarPlay on screen -> stock"); return 0; }
     if (cam_up()) { clog("nav_outside (CIC screen): camera view -> stock"); return 0; }
     if (!cp_outside_ok()) { clog("nav_outside (CIC screen): no CarPlay session with the phone's picture -> stock"); return 0; }
     long now = mono_ms();
