@@ -2566,7 +2566,12 @@ static int disp_show(void* app, long now) {
     if (g_rgb_active && g_rgb_last == CPL_RGBST_SHOWING) rgb_show();
     src_away_clear();
     clog("display ON again (from background audio)");
-    cam_event(app, EVENT_OPEN_CP);
+    /* Not while page 410 is up (seen on 1121A): HmiMain closes it and opens it again (visible_event), and connects
+       CarPlay's 0x80 within about a second, so a source that should play on stops. With the page opened from the CarPlay
+       entry but tied to the main menu's application (CarPlay had started there) it moves to that one, and the main menu's
+       list takes the screen: CarPlay went away a second after the key. */
+    if (g_page_shown) clog("page 410 is up, not opened again");
+    else cam_event(app, EVENT_OPEN_CP);
     return 1;
 }
 struct NativeBackend {
